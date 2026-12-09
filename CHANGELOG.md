@@ -30,6 +30,9 @@ Fixes from a review of 3.0.0. Several change behaviour that was silently wrong; 
 - **Changed:** a `.sql` file in a migration directory not named `<unix_epoch_seconds>_<name>.sql` fails with an error naming the file, instead of being silently skipped.
 - **Changed:** `spectro database drop` without a terminal and without `--force` exits non-zero and says to pass `--force`; it printed "Drop cancelled" and exited 0, or crashed in the rich-terminal build.
 - `Tests/setup_test_db.sh` creates the database when `~/.psqlrc` turns `\timing` on.
+- **Changed:** a changeset insert writes the default written in a property's declaration, such as `"draft"` for `@Column var status: String = "draft"`, when the changes leave it out; it was left to the database default, or failed on a NOT NULL column. Properties without a written default, or with a written `nil`, are still left to the database, and the placeholders of the generated `init()` are never written. `@Schema` generates `_fieldsWithWrittenDefaults`, a new `Schema` requirement whose default, for schemas written by hand, is empty.
+- **Changed:** like Ecto's `timestamps()`, a changeset insert sets `@Timestamp` properties named `insertedAt`, `createdAt`, and `updatedAt` to the current time, one reading for all, and a changeset update, or `update(_:id:changes:)`, that changes something sets `updatedAt`, including one that only increments an `optimisticLock` version. A value in the changes wins. These were never set. Inserting a record, `insertAll`, `upsert`, `updateAll`, and soft deletes are unchanged.
+- **Changed:** a changeset insert with no changes throws `invalidSchema` only when there are no defaults or timestamps to write either.
 
 ### Added
 

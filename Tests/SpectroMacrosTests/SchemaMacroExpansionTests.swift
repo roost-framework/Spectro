@@ -224,6 +224,92 @@ struct SchemaMacroExpansionTests {
         )
     }
 
+    @Test("Written defaults are listed for changeset inserts; init() placeholders and the primary key are not")
+    func writtenDefaults() {
+        assertExpansion(
+            """
+            @Schema("drafts")
+            struct Draft {
+                @ID var id: UUID = UUID()
+                @Column var status: String = "draft"
+                @Column var views: Int
+                @Timestamp var publishedAt: Date = Date()
+            }
+            """,
+            expandedSource: """
+            struct Draft {
+                @ID var id: UUID = UUID()
+                @Column var status: String = "draft"
+                @Column var views: Int
+                @Timestamp var publishedAt: Date = Date()
+
+                static let tableName = "drafts"
+
+                nonisolated static var _fieldsWithWrittenDefaults: Set<String> {
+                    ["status", "publishedAt"]
+                }
+
+                init() {
+                    self.id = UUID()
+                    self.status = "draft"
+                    self.views = 0
+                    self.publishedAt = Date()
+                }
+
+                init(status: String, views: Int) {
+                    self.id = UUID()
+                    self.status = status
+                    self.views = views
+                    self.publishedAt = Date()
+                }
+
+                nonisolated(unsafe) static let _keyPathToColumn: [AnyKeyPath: String] = [
+                    \\Draft.id: "id",
+                    \\Draft.status: "status",
+                    \\Draft.views: "views",
+                    \\Draft.publishedAt: "publishedAt"
+                ]
+            }
+
+            extension Draft: Schema, SchemaBuilder {
+                static func build(from values: [String: Any]) -> Self {
+                    var instance = Self()
+                    if let __v = values["id"] as? UUID {
+                        instance.id = __v
+                    }
+                    if let __v = values["status"] as? String {
+                        instance.status = __v
+                    }
+                    if let __v = values["views"] as? Int {
+                        instance.views = __v
+                    }
+                    if let __v = values["publishedAt"] as? Date {
+                        instance.publishedAt = __v
+                    }
+                    return instance
+                }
+            }
+
+            extension Draft: Encodable {
+                enum CodingKeys: String, CodingKey {
+                    case id
+                    case status
+                    case views
+                    case publishedAt = "published_at"
+                }
+
+                func encode(to encoder: Encoder) throws {
+                    var container = encoder.container(keyedBy: CodingKeys.self)
+                    try container.encode(self.id, forKey: .id)
+                    try container.encode(self.status, forKey: .status)
+                    try container.encode(self.views, forKey: .views)
+                    try container.encode(self.publishedAt, forKey: .publishedAt)
+                }
+            }
+            """
+        )
+    }
+
     @Test("@Column(\"custom\") renames the key and leaves the convenience init")
     func customColumnName() {
         assertExpansion(
@@ -242,6 +328,10 @@ struct SchemaMacroExpansionTests {
                 @Column var email: String
 
                 static let tableName = "people"
+
+                nonisolated static var _fieldsWithWrittenDefaults: Set<String> {
+                    ["displayName"]
+                }
 
                 init() {
                     self.id = UUID()

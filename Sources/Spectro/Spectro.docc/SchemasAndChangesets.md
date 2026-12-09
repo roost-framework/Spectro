@@ -21,7 +21,7 @@ struct User {
 }
 ```
 
-``ID`` supports ``PrimaryKeyType`` values such as `UUID`, `Int`, and `String`. ``Column`` maps a stored field and optionally overrides its database name, which query builders, inserts, and decoding all use; `column(for:)` returns a key path's database column. ``Timestamp`` holds a date field. The schema macro preserves those mappings when building rows and encoding JSON.
+``ID`` supports ``PrimaryKeyType`` values such as `UUID`, `Int`, and `String`. ``Column`` maps a stored field and optionally overrides its database name, which query builders, inserts, and decoding all use; `column(for:)` returns a key path's database column. ``Timestamp`` holds a date field; changesets set those named `insertedAt`, `createdAt`, and `updatedAt`, as described below. The schema macro preserves those mappings when building rows and encoding JSON.
 
 ``SoftDelete`` opts the model into deletion timestamps and default filtering. Add the corresponding nullable database column through a migration. Queries exclude soft-deleted rows by default, including rows of joined tables, and `update` treats them as missing. `.withDeleted()` and `get(_:id:withDeleted:)` include them, and `restore(_:id:)` clears the deletion timestamp. Schema declarations describe models, while migrations own the database's historical structure.
 
@@ -106,6 +106,10 @@ let changeset = Changeset<User>.cast(
 
 let updated = try await repo.update(changeset)
 ```
+
+### Defaults and timestamps
+
+A changeset insert writes the changes and, for fields they leave out, the current time in ``Timestamp`` fields named `insertedAt`, `createdAt`, or `updatedAt`, one reading for all, like Ecto's `timestamps()`, and the value of fields with a default written in their declaration, such as `@Column var status: String = "draft"`. It leaves every other field, a field whose written default is `nil`, and the primary key, to the column's database default; the placeholders of the generated `init()` are never written. Other ``Timestamp`` fields, such as `publishedAt`, are ordinary date columns. A changeset update, or `update(_:id:changes:)`, that changes something also sets `updatedAt`; one with no changes writes nothing. A value in the changes always wins. Inserting a record, `insertAll`, `upsert`, and `updateAll` write only the values given, as Ecto's `insert_all` and `update_all` do.
 
 Pass the existing record as `data` for updates and `nil` for inserts. Both ``GenericDatabaseRepo`` and ``TransactionRepo`` accept changesets, so the same validation pipeline works inside a transaction.
 

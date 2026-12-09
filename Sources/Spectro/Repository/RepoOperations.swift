@@ -148,13 +148,23 @@ struct RepoOperations: Sendable {
         var paramIndex = 1
 
         let knownColumns = Set(metadata.fields.map { $0.databaseName })
+        var written: Set<String> = []
         for (column, value) in changes {
             let dbColumn = metadata.fields.first { $0.name == column }?.databaseName ?? column.snakeCase()
             guard knownColumns.contains(dbColumn) else {
                 throw SpectroError.invalidSchema(reason: "Unknown column '\(column)' on \(T.self)")
             }
+            written.insert(dbColumn)
             setClause.append("\(dbColumn.quoted) = $\(paramIndex)")
             values.append(try SchemaMapper.convertToPostgresData(value))
+            paramIndex += 1
+        }
+        // Like Ecto's timestamps(), an update that changes something sets updatedAt, unless it is changed.
+        if !changes.isEmpty,
+           let stamp = metadata.fields.first(where: { $0.isTimestamp && $0.name == "updatedAt" }),
+           !written.contains(stamp.databaseName) {
+            setClause.append("\(stamp.databaseName.quoted) = $\(paramIndex)")
+            values.append(Date().toPostgresData())
             paramIndex += 1
         }
 
@@ -215,9 +225,6 @@ struct RepoOperations: Sendable {
     func insert<T: Schema>(_ changeset: Changeset<T>) async throws -> T {
         let changes = try changeset.applyChanges()
         try changeset.validateConstraintDeclarations()
-        guard !changes.isEmpty else {
-            throw SpectroError.invalidSchema(reason: "Cannot insert from a changeset with no changes")
-        }
 
         let metadata = await SchemaRegistry.shared.register(T.self)
         let knownColumns = Set(metadata.fields.map { $0.databaseName })
@@ -231,6 +238,28 @@ struct RepoOperations: Sendable {
             }
             columns.append(dbColumn)
             values.append(try SchemaMapper.convertToPostgresData(value))
+        }
+
+        // Fields the changes leave out: like Ecto's timestamps(), insertedAt, createdAt and
+        // updatedAt take one clock reading; a default written in the declaration is written;
+        // anything else, and the primary key, is left to the database.
+        let now = Date().toPostgresData()
+        let defaults = T._fieldsWithWrittenDefaults
+        let base = defaults.isEmpty ? nil : changeset.data ?? T()
+        for field in metadata.fields where !field.isPrimaryKey && !field.isSoftDelete && !columns.contains(field.databaseName) {
+            if field.isTimestamp && ["insertedAt", "createdAt", "updatedAt"].contains(field.name) {
+                columns.append(field.databaseName)
+                values.append(now)
+            } else if let base, defaults.contains(field.name),
+                      let value = changeset.extractFieldValue(from: base, named: field.name),
+                      // As in Ecto, a nil field is not sent, so the database default applies.
+                      !changeset.isNilAny(value) {
+                columns.append(field.databaseName)
+                values.append(try SchemaMapper.convertToPostgresData(value))
+            }
+        }
+        guard !columns.isEmpty else {
+            throw SpectroError.invalidSchema(reason: "Cannot insert from a changeset with no changes")
         }
 
         do {

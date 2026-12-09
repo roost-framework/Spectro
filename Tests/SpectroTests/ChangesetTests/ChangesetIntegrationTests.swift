@@ -100,15 +100,15 @@ extension DatabaseIntegrationTests {
             }
         }
 
-        @Test("Insert changeset with no changes throws invalidSchema")
+        @Test("Insert changeset with nothing to write, no changes, defaults or timestamps, throws invalidSchema")
         func insertEmptyChangesetThrows() async throws {
             try await withCleanTable { repo in
-                let cs = Changeset<TestUser>.cast(nil, params: [:], permitted: ["name"])
+                let cs = Changeset<IntPKItem>.cast(nil, params: [:], permitted: ["name"])
 
                 do {
                     let _ = try await repo.insert(cs)
                     Issue.record("Expected SpectroError to be thrown")
-                } catch is SpectroError {
+                } catch SpectroError.invalidSchema {
                     // Expected
                 }
             }

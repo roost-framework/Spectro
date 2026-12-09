@@ -180,6 +180,7 @@ await spectro.shutdown()
 The `@Schema("table_name")` macro generates everything needed to map a struct to a database table:
 
 - `static let tableName` from the string argument
+- `_fieldsWithWrittenDefaults`, the properties declared with a default, which changeset inserts write
 - A default `init()` with type-appropriate defaults
 - A convenience `init(column params...)` for `@Column` and `@ForeignKey` properties
 - `SchemaBuilder.build(from:)` for row mapping
@@ -202,7 +203,7 @@ struct User {
 |---------|---------|---------|
 | `@ID<T>` | Primary key (UUID, Int, or String) | `@ID var id: UUID` |
 | `@Column<T>` | Regular column, optional name override | `@Column("display_name") var name: String` |
-| `@Timestamp` | Date column | `@Timestamp var createdAt: Date` |
+| `@Timestamp` | Date column; `insertedAt`, `createdAt`, and `updatedAt` are set by changesets | `@Timestamp var createdAt: Date` |
 | `@SoftDelete` | Nullable deletion timestamp | `@SoftDelete var deletedAt: Date?` |
 | `@ForeignKey<T>` | Foreign key reference, optional name override; `Optional` for a nullable key | `@ForeignKey var userId: UUID`, `@ForeignKey var editorId: UUID?` |
 | `@HasMany<T>` | One-to-many relationship, optional FK binding | `@HasMany(foreignKey: "authorId") var posts: [Post]` |
@@ -439,6 +440,28 @@ let user = try await repo.insert(changeset)
 Only permitted schema fields are kept, using Swift property names even when a column has a custom database name. Casting checks the schema type: numeric strings, `"true"`/`"false"` and `"1"`/`"0"` booleans, UUID strings, and ISO 8601 date strings are converted. Invalid values add an `"is invalid"` error and are excluded from `changes`; for example, `"banana"` for an integer field makes `isValid` false before any SQL runs. Non-finite floating-point values are rejected. Explicit optional `nil` values are accepted only for nullable fields.
 
 Pass an existing record instead of `nil` for an update. Direct `Changeset` initialization and `putChange` accept trusted application values without casting.
+
+### What an insert or update writes
+
+A changeset insert writes the changes, plus, for each field the changes leave out:
+
+- `@Timestamp` fields named `insertedAt`, `createdAt`, or `updatedAt`: the current time, one reading for all of them, like Ecto's `timestamps()`. Other `@Timestamp` fields, such as `publishedAt`, are ordinary date columns.
+- Fields with a default written in their declaration, such as `@Column var status: String = "draft"`: that value. A written `nil` is no value and is not sent.
+- Anything else, including the primary key: nothing, so the column's database default applies. The placeholders of the generated `init()`, such as `""` or `0`, are never written.
+
+A changeset update, and `repo.update(_:id:changes:)`, that changes something also sets `updatedAt`. A value in the changes always wins. An update with no changes writes nothing. `insert(_:)` of a record, `insertAll`, `upsert`, and `updateAll` write only the values they are given, as Ecto's `insert_all` and `update_all` do. Schemas written by hand have no written defaults unless they implement `_fieldsWithWrittenDefaults`.
+
+```swift
+@Schema("posts")
+struct Post {
+    @ID var id: UUID
+    @Column var title: String
+    @Column var status: String = "draft"  // written on insert
+    @Column var views: Int                // left to the column's DEFAULT
+    @Timestamp var insertedAt: Date       // set on insert
+    @Timestamp var updatedAt: Date        // set on insert and update
+}
+```
 
 Name fields with key paths instead of strings, so a renamed property fails to compile and values have the field's type:
 

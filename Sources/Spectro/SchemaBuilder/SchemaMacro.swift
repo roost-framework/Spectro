@@ -3,6 +3,8 @@
 /// Annotate your struct with `@Schema("table_name")` and the macro generates:
 /// - `static let tableName` — from the string argument
 /// - `static var softDeleteColumn` — the database column of an `@SoftDelete` field, if present
+/// - `static var _fieldsWithWrittenDefaults` — the properties declared with a default, such as
+///   `@Column var status: String = "draft"`, which a changeset insert writes when not changed
 /// - `init()` — default initializer with type-appropriate defaults
 /// - `init(column params...)` — convenience initializer for `@Column`/`@ForeignKey` properties
 /// - `SchemaBuilder.build(from:)` — row-mapping from `[String: Any]`
@@ -43,11 +45,11 @@
 ///
 /// If you provide your own `tableName`, `softDeleteColumn`, or `init()` in the struct body, the macro
 /// skips generating those members.
-@attached(member, names: named(tableName), named(softDeleteColumn), named(init), named(_keyPathToColumn))
+@attached(member, names: named(tableName), named(softDeleteColumn), named(_fieldsWithWrittenDefaults), named(init), named(_keyPathToColumn))
 @attached(extension, conformances: Schema, SchemaBuilder, Encodable, names: named(build), named(CodingKeys), named(encode))
 public macro Schema(_ tableName: String) = #externalMacro(module: "SpectroMacros", type: "SchemaMacro")
 
-@attached(member, names: named(tableName), named(softDeleteColumn), named(init), named(_keyPathToColumn))
+@attached(member, names: named(tableName), named(softDeleteColumn), named(_fieldsWithWrittenDefaults), named(init), named(_keyPathToColumn))
 @attached(extension, conformances: Schema, SchemaBuilder, Encodable, names: named(build), named(CodingKeys), named(encode))
 public macro Schema(_ tableName: String, encodable: Bool) = #externalMacro(module: "SpectroMacros", type: "SchemaMacro")
 
@@ -76,6 +78,6 @@ public macro Schema(_ tableName: String, encodable: Bool) = #externalMacro(modul
 /// null; a missing key keeps the property's default, so adding a property needs no data
 /// migration. `cast` accepts only values of the struct, not params. The struct has no table to
 /// query.
-@attached(member, names: named(tableName), named(softDeleteColumn), named(init), named(_keyPathToColumn))
+@attached(member, names: named(tableName), named(softDeleteColumn), named(_fieldsWithWrittenDefaults), named(init), named(_keyPathToColumn))
 @attached(extension, conformances: Schema, SchemaBuilder, JSONBValue, names: named(build), named(CodingKeys), named(encode), named(init), named(cast))
 public macro EmbeddedSchema() = #externalMacro(module: "SpectroMacros", type: "SchemaMacro")

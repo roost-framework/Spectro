@@ -279,6 +279,15 @@ extension SchemaMacro: MemberMacro {
             decls.append("\(raw: access)nonisolated static var softDeleteColumn: String? { \"\(raw: softDelete.name.snakeCase())\" }")
         }
 
+        // Properties with a default written in their declaration, which a changeset insert
+        // writes; the placeholders of init() are not defaults. The primary key is never one.
+        let writtenDefaults = properties
+            .filter { $0.hasExplicitDefault && [.column, .foreignKey, .timestamp].contains($0.wrapper) }
+            .map { "\"\($0.name)\"" }
+        if !writtenDefaults.isEmpty {
+            decls.append("\(raw: access)nonisolated static var _fieldsWithWrittenDefaults: Set<String> { [\(raw: writtenDefaults.joined(separator: ", "))] }")
+        }
+
         // --- init() ---
         if !existing.hasDefaultInit {
             // Skip @ManyToMany properties with wrapper arguments — they get their
