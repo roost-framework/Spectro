@@ -68,6 +68,52 @@ struct SQLStatementParserTests {
         #expect(statements.count == 3)
     }
 
+    @Test("BEGIN ATOMIC bodies keep their semicolons, CASE ... END included")
+    func atomicBodies() throws {
+        let function = "CREATE FUNCTION add_one(i int) RETURNS int LANGUAGE SQL BEGIN ATOMIC SELECT i + 1; END;"
+        #expect(try SQLStatementParser.parse(function + " SELECT 2;") == [function, "SELECT 2;"])
+
+        let nested = """
+            create or replace procedure p(x int) language sql begin/* c */
+            -- end;
+            atomic
+              insert into t values (case when x > 0 then 1 else case x when 0 then 0 end end);
+              select 1 as "end;", t.end, 'end;' from t;
+              UPDATE t SET v = CASE WHEN v IS NULL THEN 0 END;
+            END;
+            """
+        let statements = try SQLStatementParser.parse(nested + "\nSELECT 3;")
+        #expect(statements.count == 2)
+        #expect(statements.first?.hasSuffix("END;") == true)
+        #expect(statements.last == "SELECT 3;")
+    }
+
+    @Test("Semicolons inside parentheses do not end a statement")
+    func parenthesizedSemicolons() throws {
+        let rule = "CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO log VALUES (1); UPDATE counters SET n = n + 1);"
+        #expect(try SQLStatementParser.parse(rule + " SELECT 2;") == [rule, "SELECT 2;"])
+    }
+
+    @Test("Transaction control and keywords in quotes or comments still split")
+    func plainBoundaries() throws {
+        #expect(try SQLStatementParser.parse("BEGIN; SELECT 1; END;") == ["BEGIN;", "SELECT 1;", "END;"])
+        #expect(try SQLStatementParser.parse("BEGIN WORK; SELECT 'begin atomic'; COMMIT;").count == 3)
+        #expect(try SQLStatementParser.parse("SELECT \"begin\" atomic; SELECT 2;").count == 2)
+        #expect(try SQLStatementParser.parse("SELECT 1 -- begin atomic\n; SELECT /* ( */ 2; SELECT ')';").count == 3)
+        #expect(try SQLStatementParser.parse("SELECT CASE WHEN true THEN 1 END; SELECT 2;").count == 2)
+    }
+
+    @Test("Claimed quoting cases split where PostgreSQL does")
+    func quotingClaims() throws {
+        #expect(try SQLStatementParser.parse(#"SELECT E'a\\'; SELECT 'C:\'; SELECT 'it''s;'; SELECT e'\';';"#)
+            == [#"SELECT E'a\\';"#, #"SELECT 'C:\';"#, "SELECT 'it''s;';", #"SELECT e'\';';"#])
+        #expect(try SQLStatementParser.parse(#"SELECT "a""b;"; SELECT 2;"#) == [#"SELECT "a""b;";"#, "SELECT 2;"])
+        let tagged = "DO $fn$ BEGIN PERFORM $$;$$; END $fn$;"
+        #expect(try SQLStatementParser.parse(tagged + " SELECT $1;") == [tagged, "SELECT $1;"])
+        #expect(try SQLStatementParser.parse("SELECT 1/* a /* b; */ c; */; SELECT 2;") == ["SELECT 1;", "SELECT 2;"])
+        #expect(try SQLStatementParser.parse("SELECT 1 -- x\n; SELECT a$$b FROM t;") == ["SELECT 1;", "SELECT a$$b FROM t;"])
+    }
+
     @Test("Empty input returns no statements")
     func emptyInput() throws {
         let statements = try SQLStatementParser.parse("")

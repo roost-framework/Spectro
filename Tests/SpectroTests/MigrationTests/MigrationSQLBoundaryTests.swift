@@ -59,6 +59,23 @@ extension DatabaseIntegrationTests {
             }
         }
 
+        struct SemicolonBodies: Migration {
+            static let id = "1900000023_semicolon_bodies"
+            let table: String
+            var change: MigrationPlan {
+                SQL(up: """
+                    CREATE TABLE \(table) (v int);
+                    CREATE TABLE \(table)_log (v int);
+                    CREATE FUNCTION \(table)_sign(i int) RETURNS int LANGUAGE SQL
+                    BEGIN ATOMIC
+                      SELECT CASE WHEN i > 0 THEN 1 WHEN i < 0 THEN -1 ELSE 0 END;
+                    END;
+                    CREATE RULE \(table)_r AS ON INSERT TO \(table)
+                      DO ALSO (INSERT INTO \(table)_log VALUES (NEW.v); INSERT INTO \(table)_log VALUES (-NEW.v));
+                    """, down: "DROP TABLE \(table) CASCADE; DROP TABLE \(table)_log; DROP FUNCTION \(table)_sign")
+            }
+        }
+
         private func withApplied<M: Migration>(_ migration: M, tables: [String],
             body: (DatabaseConnection) async throws -> Void) async throws {
             let db = try DatabaseConnection(configuration: .init(
@@ -125,6 +142,19 @@ extension DatabaseIntegrationTests {
                     $0.makeRandomAccess()[data: "value"].string
                 }
                 #expect(values == ["1", "2", "3"])
+            }
+        }
+
+        @Test("BEGIN ATOMIC bodies and multi-action rules run as one statement each")
+        func semicolonBodies() async throws {
+            let table = "semicolon_body_" + UUID().uuidString.prefix(8).lowercased()
+            try await withApplied(SemicolonBodies(table: table), tables: [table, "\(table)_log"]) { db in
+                try await db.executeUpdate(sql: "INSERT INTO \(table) VALUES (5)")
+                let values = try await db.executeQuery(
+                    sql: "SELECT \(table)_sign(v)::text AS value FROM \(table)_log ORDER BY v") {
+                    $0.makeRandomAccess()[data: "value"].string
+                }
+                #expect(values == ["-1", "1"])
             }
         }
     }

@@ -7,6 +7,11 @@ enum SQLParsingError: Error {
 }
 
 /// Splits PostgreSQL statements, retaining quoted text and treating comments as whitespace.
+///
+/// A semicolon ends a statement only outside parentheses and outside a `BEGIN ATOMIC ... END`
+/// routine body. Inside a body, `CASE` and `BEGIN ATOMIC` open a level that `END` closes; `CASE`
+/// and `END` after `.` or `AS` are column labels. When unsure it keeps text together, so the
+/// server rejects one long statement rather than running half of one.
 enum SQLStatementParser {
     static func parse(_ sql: String) throws -> [String] {
         let chars = Array(sql.unicodeScalars)
@@ -17,6 +22,9 @@ enum SQLStatementParser {
         var escapeString = false
         var dollarTag: [Unicode.Scalar] = []
         var commentDepth = 0
+        var parenDepth = 0
+        var atomicDepth = 0
+        var previousToken = ""
 
         func identifierStart(_ c: Unicode.Scalar) -> Bool { c == "_" || c.properties.isAlphabetic }
         func identifierPart(_ c: Unicode.Scalar) -> Bool {
@@ -76,6 +84,22 @@ enum SQLStatementParser {
                 while i < chars.count, chars[i] != "\n" { i += 1 }
                 continue
             }
+            if identifierStart(c) {
+                var end = i + 1
+                while end < chars.count, identifierPart(chars[end]) { end += 1 }
+                let word = String(String.UnicodeScalarView(chars[i..<end])).lowercased()
+                if word == "atomic", previousToken == "begin" { atomicDepth += 1 }
+                else if atomicDepth > 0, previousToken != ".", previousToken != "as" {
+                    if word == "case" { atomicDepth += 1 }
+                    else if word == "end" { atomicDepth -= 1 }
+                }
+                // E'...' must still see its prefix: leave the quote to the next iteration.
+                current.unicodeScalars.append(contentsOf: chars[i..<end])
+                previousToken = word
+                i = end
+                continue
+            }
+            if !c.properties.isWhitespace { previousToken = String(c) }
             if c == "'" {
                 quote = c
                 escapeString = i > 0 && (chars[i - 1] == "e" || chars[i - 1] == "E")
@@ -94,7 +118,11 @@ enum SQLStatementParser {
                     i = end + 1
                     continue
                 }
-            } else if c == ";" {
+            } else if c == "(" {
+                parenDepth += 1
+            } else if c == ")" {
+                parenDepth -= 1
+            } else if c == ";", parenDepth == 0, atomicDepth == 0 {
                 finish()
                 i += 1
                 continue
