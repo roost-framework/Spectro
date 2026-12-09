@@ -16,6 +16,10 @@ public struct RelationshipInfo: Sendable {
     public let parentForeignKey: String?
     public let relatedForeignKey: String?
 
+    /// The foreign key declared with the relationship, such as `@HasMany(foreignKey: "author_id")`,
+    /// which preloads and `castAssoc` use unless the call names one.
+    var declaredForeignKey: String? { foreignKey.flatMap { $0.isEmpty ? nil : $0 } }
+
     public init(name: String, relatedTypeName: String, kind: RelationType, foreignKey: String?) {
         self.name = name
         self.relatedTypeName = relatedTypeName

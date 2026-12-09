@@ -1,4 +1,5 @@
 import Foundation
+import Logging
 import Testing
 @testable import Spectro
 
@@ -60,6 +61,32 @@ struct NotLoadedAssertionTests {
     func manyToManyNotLoaded() {
         let wrapper = ManyToMany<TestUser>()
         #expect(wrapper.projectedValue.isLoaded == false)
+    }
+
+    @Test("A read before loading is logged as an error naming the relationship")
+    func notLoadedIsLogged() {
+        final class Lines: @unchecked Sendable {
+            let lock = NSLock()
+            var lines: [String] = []
+        }
+        struct Handler: LogHandler {
+            let sink: Lines
+            var metadata: Logger.Metadata = [:]
+            var logLevel: Logger.Level = .trace
+            subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+                get { metadata[key] }
+                set { metadata[key] = newValue }
+            }
+            func log(level: Logger.Level, message: Logger.Message, metadata: Logger.Metadata?,
+                     source: String, file: String, function: String, line: UInt) {
+                sink.lock.withLock { sink.lines.append("\(level) \(message)") }
+            }
+        }
+        let sink = Lines()
+        logRelationNotLoaded(kind: "HasMany", type: TestPost.self, to: Logger(label: "test") { _ in Handler(sink: sink) })
+        #expect(sink.lines == ["error \(relationNotLoadedMessage(kind: "HasMany", type: TestPost.self))"])
+        #expect(sink.lines[0].contains("HasMany<TestPost>"))
+        #expect(sink.lines[0].contains("preload"))
     }
 
     @Test("isLoaded is true after setting ManyToMany wrappedValue")

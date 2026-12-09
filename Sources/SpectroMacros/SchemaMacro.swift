@@ -22,6 +22,7 @@ private struct PropertyInfo {
     let hasWrapperArguments: Bool  // Whether the @Wrapper has arguments, e.g. @ManyToMany(junctionTable: ...)
     let columnName: String?        // from @Column("custom_name") — overrides snake_case convention
     let foreignKeyOverride: String? // from @HasMany(foreignKey: "col") / @HasOne / @BelongsTo
+    let declaration: VariableDeclSyntax
 }
 
 private let columnAttributeNames: Set<String> = ["ID", "Column", "Timestamp", "SoftDelete", "ForeignKey"]
@@ -151,7 +152,8 @@ private func collectProperties(from structDecl: StructDeclSyntax) -> [PropertyIn
             explicitDefault: binding.initializer?.value.trimmedDescription,
             hasWrapperArguments: hasWrapperArgs,
             columnName: columnName,
-            foreignKeyOverride: foreignKeyOverride
+            foreignKeyOverride: foreignKeyOverride,
+            declaration: varDecl
         )
     }
 }
@@ -437,6 +439,8 @@ extension SchemaMacro: ExtensionMacro {
                         assignments.append(
                             "if let __fk = values[\"\(fkPropName)\"] as? \(fkType) { instance.$\(prop.name) = instance.$\(prop.name).withLoader(SpectroLazyRelation<\(prop.typeName)?>.belongsToLoader(foreignKeyValue: __fk)) }"
                         )
+                    } else {
+                        context.diagnose(Diagnostic(node: prop.declaration, message: SchemaDiagnostic.belongsToWithoutForeignKey(prop.name, foreignKey: fkPropName)))
                     }
                 default:
                     break
@@ -592,4 +596,15 @@ private struct SchemaDiagnostic: DiagnosticMessage {
         diagnosticID: MessageID(domain: "SpectroMacros", id: "missingID"),
         severity: .error
     )
+
+    /// A belongs-to relationship whose foreign key property the macro cannot find, so the
+    /// fetched record gets no lazy loader.
+    static func belongsToWithoutForeignKey(_ name: String, foreignKey: String) -> SchemaDiagnostic {
+        SchemaDiagnostic(
+            message: "@BelongsTo '\(name)' gets no lazy loader: no '@ForeignKey var \(foreignKey)' property. "
+                + "Declare it, or pass the name of the @ForeignKey property, not its column, as @BelongsTo(foreignKey:)",
+            diagnosticID: MessageID(domain: "SpectroMacros", id: "belongsToWithoutForeignKey"),
+            severity: .warning
+        )
+    }
 }

@@ -211,6 +211,30 @@ struct PreloadTests {
         }
     }
 
+    @Test("Preload uses the foreign key declared on the relationship")
+    func preloadDeclaredFK() async throws {
+        let repo = try await TestDatabase.sharedRepo()
+        try await DeclWriter.createTables(repo)
+        let ana = try await repo.insert(DeclWriter(name: "Ana"))
+        let bo = try await repo.insert(DeclWriter(name: "Bo"))
+        for title in ["One", "Two"] { _ = try await repo.insert(DeclEssay(title: title, authorId: ana.id)) }
+        _ = try await repo.insert(DeclEssay(title: "Three", authorId: bo.id))
+        _ = try await repo.insert(DeclBio(text: "Ana's", authorId: ana.id))
+
+        let writers = try await repo.query(DeclWriter.self).orderBy { $0.name }
+            .preload(\.$essays).preload(\.$bio).all()
+        #expect(writers.map(\.essays.count) == [2, 1])
+        #expect(writers.map { $0.bio?.text } == ["Ana's", nil])
+
+        let essays = try await repo.query(DeclEssay.self).orderBy { $0.title }.preload(\.$writer).all()
+        #expect(essays.map { $0.writer?.name } == ["Ana", "Bo", "Ana"])
+
+        // An explicit argument still wins over the declaration.
+        let byArgument = try await repo.query(DeclWriter.self).orderBy { $0.name }
+            .preload(\.$essays, foreignKey: "authorId").all()
+        #expect(byArgument.map(\.essays.count) == [2, 1])
+    }
+
     // MARK: - ManyToMany
 
     @Test("Preload ManyToMany loads tags for users through junction table")

@@ -72,6 +72,19 @@ struct ChangesetAssociationTests {
         }
     }
 
+    @Test("Cast records get the foreign key declared on the relationship")
+    func declaredForeignKey() async throws {
+        let repo = try await TestDatabase.sharedRepo()
+        try await DeclWriter.createTables(repo)
+        let writer = try await repo.insert(
+            Changeset<DeclWriter>.cast(nil, params: ["name": "Ana"], permitted: ["name"])
+                .castAssoc(\.$essays, params: [["title": "One"]]) { Changeset.cast($0, params: $1, permitted: ["title"]) }
+                .castAssoc(\.$bio, params: ["text": "Hi"]) { Changeset.cast($0, params: $1, permitted: ["text"]) }
+        )
+        #expect(writer.essays.map(\.authorId) == [writer.id])
+        #expect(writer.bio?.authorId == writer.id)
+    }
+
     @Test("Invalid records invalidate the changeset, and a failed write rolls back the record")
     func failures() async throws {
         try await withTables { repo in

@@ -156,7 +156,7 @@ public struct PreloadQuery<T: Schema>: Sendable {
         let box = KPBox(value: keyPath)
         guard relInfo.kind == .manyToMany else {
             // FK is on the *related* table: `SELECT * FROM related WHERE fk IN (parentIds)`.
-            let fk = foreignKey ?? conventionalForeignKey(for: T.self)
+            let fk = foreignKey ?? relInfo.declaredForeignKey ?? conventionalForeignKey(for: T.self)
             return { entities, repo in
                 try await batchLoadHasMany(entities: entities, keyPath: box.value, foreignKey: fk, repo: repo, customize: customize)
             }
@@ -191,16 +191,16 @@ public struct PreloadQuery<T: Schema>: Sendable {
         foreignKey: String?,
         _ customize: PreloadCustomization<Related>?
     ) -> @Sendable ([T], any Repo) async throws -> [T] {
-        let kind = T()[keyPath: keyPath].relationshipInfo.kind
+        let relInfo = T()[keyPath: keyPath].relationshipInfo
         let box = KPBox(value: keyPath)
 
-        if kind == .belongsTo {
-            let fk = foreignKey ?? conventionalForeignKey(for: Related.self)
+        if relInfo.kind == .belongsTo {
+            let fk = foreignKey ?? relInfo.declaredForeignKey ?? conventionalForeignKey(for: Related.self)
             return { entities, repo in
                 try await batchLoadBelongsTo(entities: entities, keyPath: box.value, foreignKey: fk, repo: repo, customize: customize)
             }
         }
-        let fk = foreignKey ?? conventionalForeignKey(for: T.self)
+        let fk = foreignKey ?? relInfo.declaredForeignKey ?? conventionalForeignKey(for: T.self)
         return { entities, repo in
             try await batchLoadHasOne(entities: entities, keyPath: box.value, foreignKey: fk, repo: repo, customize: customize)
         }

@@ -14,6 +14,7 @@ private let schemaSpecs: [String: MacroSpec] = [
 private func assertExpansion(
     _ source: String,
     expandedSource: String,
+    diagnostics: [DiagnosticSpec] = [],
     fileID: StaticString = #fileID,
     filePath: StaticString = #filePath,
     line: UInt = #line,
@@ -22,6 +23,7 @@ private func assertExpansion(
     assertMacroExpansion(
         source,
         expandedSource: expandedSource,
+        diagnostics: diagnostics,
         macroSpecs: schemaSpecs,
         failureHandler: { failure in
             Issue.record(
@@ -364,6 +366,67 @@ struct SchemaMacroExpansionTests {
                 }
             }
             """
+        )
+    }
+
+    @Test("A @BelongsTo without its @ForeignKey property warns that it gets no loader")
+    func belongsToWithoutForeignKey() {
+        assertExpansion(
+            """
+            @Schema("essays", encodable: false)
+            struct Essay {
+                @ID var id: UUID
+                @ForeignKey var authorId: UUID
+                @BelongsTo(foreignKey: "author_id") var writer: User?
+            }
+            """,
+            expandedSource: """
+            struct Essay {
+                @ID var id: UUID
+                @ForeignKey var authorId: UUID
+                @BelongsTo(foreignKey: "author_id") var writer: User?
+
+                static let tableName = "essays"
+
+                init() {
+                    self.id = UUID()
+                    self.authorId = UUID()
+                    self.writer = nil
+                }
+
+                init(authorId: UUID) {
+                    self.id = UUID()
+                    self.authorId = authorId
+                    self.writer = nil
+                }
+
+                nonisolated(unsafe) static let _keyPathToColumn: [AnyKeyPath: String] = [
+                    \\Essay.id: "id",
+                    \\Essay.authorId: "authorId",
+                    \\Essay.$writer: "writer"
+                ]
+            }
+
+            extension Essay: Schema, SchemaBuilder {
+                static func build(from values: [String: Any]) -> Self {
+                    var instance = Self()
+                    if let __v = values["id"] as? UUID {
+                        instance.id = __v
+                    }
+                    if let __v = values["authorId"] as? UUID {
+                        instance.authorId = __v
+                    }
+                    return instance
+                }
+            }
+            """,
+            diagnostics: [
+                DiagnosticSpec(
+                    message: "@BelongsTo 'writer' gets no lazy loader: no '@ForeignKey var author_id' property. "
+                        + "Declare it, or pass the name of the @ForeignKey property, not its column, as @BelongsTo(foreignKey:)",
+                    line: 5, column: 5, severity: .warning
+                )
+            ]
         )
     }
 

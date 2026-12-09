@@ -95,9 +95,11 @@ public struct Changeset<T: Schema>: Sendable {
 
     /// Cast external parameters to schema types, filtering to permitted schema fields.
     ///
-    /// This is the primary entry point for creating changesets. Unknown or
-    /// non-permitted fields are silently dropped (not treated as errors),
-    /// matching Ecto's strong-params approach.
+    /// This is the primary entry point for creating changesets. Params that are
+    /// not permitted, or not fields of the schema, are ignored, matching Ecto's
+    /// strong-params approach. Permitting a name that is not a field of the schema
+    /// is a programmer error, like Ecto's: `applyChanges()`, `applyToInstance()`,
+    /// and so inserting or updating the changeset throw `SpectroError.invalidField`.
     /// Scalar strings are converted to numbers, booleans, UUIDs, and ISO 8601 dates.
     /// Invalid values add an "is invalid" error and are excluded from changes.
     public static func cast(
@@ -242,6 +244,14 @@ public struct Changeset<T: Schema>: Sendable {
         return copy
     }
 
+    /// Reject a permitted name that is not a schema property, which `cast` cannot report.
+    private func validatePermitted() throws {
+        let fields = Set(SchemaRegistry.extractMetadata(from: T.self).fields.map(\.name))
+        if let unknown = permitted.sorted().first(where: { !fields.contains($0) }) {
+            throw SpectroError.invalidField(schema: String(describing: T.self), field: unknown)
+        }
+    }
+
     /// Reject a declaration whose target is not a schema property before issuing SQL.
     func validateConstraintDeclarations() throws {
         let fields = Set(SchemaRegistry.extractMetadata(from: T.self).fields.map(\.name))
@@ -321,9 +331,12 @@ public struct Changeset<T: Schema>: Sendable {
         guard let value = getField(field) else { return self }
         guard let str = value as? String else { return self }
 
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return self }
-        let range = NSRange(str.startIndex..., in: str)
-        if regex.firstMatch(in: str, range: range) == nil {
+        let regex = try? NSRegularExpression(pattern: pattern)
+        if regex == nil {
+            spectroLogger.error("validateFormat(\"\(field)\") on \(T.self) has an invalid pattern: \(pattern)")
+        }
+        // An invalid pattern matches nothing, so the validation fails.
+        if regex?.firstMatch(in: str, range: NSRange(str.startIndex..., in: str)) == nil {
             var copy = self
             copy.errors[field, default: []].append(message ?? "has invalid format")
             return copy
@@ -334,9 +347,7 @@ public struct Changeset<T: Schema>: Sendable {
     /// Validate that a field's value is one of the allowed values.
     public func validateInclusion(_ field: String, in allowed: [any Sendable], message: String? = nil) -> Changeset<T> {
         guard let value = getField(field) else { return self }
-        let valueStr = String(describing: value)
-        let allowedStrs = allowed.map { String(describing: $0) }
-        if !allowedStrs.contains(valueStr) {
+        if !allowed.contains(where: { sameValue(value, $0) }) {
             var copy = self
             copy.errors[field, default: []].append(message ?? "is invalid")
             return copy
@@ -347,9 +358,7 @@ public struct Changeset<T: Schema>: Sendable {
     /// Validate that a field's value is NOT one of the disallowed values.
     public func validateExclusion(_ field: String, in disallowed: [any Sendable], message: String? = nil) -> Changeset<T> {
         guard let value = getField(field) else { return self }
-        let valueStr = String(describing: value)
-        let disallowedStrs = disallowed.map { String(describing: $0) }
-        if disallowedStrs.contains(valueStr) {
+        if disallowed.contains(where: { sameValue(value, $0) }) {
             var copy = self
             copy.errors[field, default: []].append(message ?? "is reserved")
             return copy
@@ -367,22 +376,33 @@ public struct Changeset<T: Schema>: Sendable {
         equalTo: Double? = nil
     ) -> Changeset<T> {
         guard let value = getField(field) else { return self }
-        guard let num = toDouble(value) else { return self }
+        if let num = toDecimal(value) {
+            return checkNumber(field, num, Self.decimal, greaterThan, greaterThanOrEqualTo, lessThan, lessThanOrEqualTo, equalTo)
+        }
+        // NaN and infinities compare as floating values.
+        guard let num = value as? Double ?? (value as? Float).map(Double.init) else { return self }
+        return checkNumber(field, num, { $0 }, greaterThan, greaterThanOrEqualTo, lessThan, lessThanOrEqualTo, equalTo)
+    }
 
+    private func checkNumber<N: Comparable>(
+        _ field: String, _ num: N, _ bound: (Double) -> N,
+        _ greaterThan: Double?, _ greaterThanOrEqualTo: Double?,
+        _ lessThan: Double?, _ lessThanOrEqualTo: Double?, _ equalTo: Double?
+    ) -> Changeset<T> {
         var copy = self
-        if let gt = greaterThan, !(num > gt) {
+        if let gt = greaterThan, !(num > bound(gt)) {
             copy.errors[field, default: []].append("must be greater than \(gt)")
         }
-        if let gte = greaterThanOrEqualTo, !(num >= gte) {
+        if let gte = greaterThanOrEqualTo, !(num >= bound(gte)) {
             copy.errors[field, default: []].append("must be greater than or equal to \(gte)")
         }
-        if let lt = lessThan, !(num < lt) {
+        if let lt = lessThan, !(num < bound(lt)) {
             copy.errors[field, default: []].append("must be less than \(lt)")
         }
-        if let lte = lessThanOrEqualTo, !(num <= lte) {
+        if let lte = lessThanOrEqualTo, !(num <= bound(lte)) {
             copy.errors[field, default: []].append("must be less than or equal to \(lte)")
         }
-        if let eq = equalTo, num != eq {
+        if let eq = equalTo, num != bound(eq) {
             copy.errors[field, default: []].append("must be equal to \(eq)")
         }
         return copy
@@ -425,14 +445,14 @@ public struct Changeset<T: Schema>: Sendable {
     ) async throws -> Changeset<T> {
         guard let value = getField(field) else { return self }
 
-        let col = field.snakeCase().quoted
+        let metadata = await SchemaRegistry.shared.register(T.self)
+        let col = (metadata.fields.first { $0.name == field }?.databaseName ?? field.snakeCase()).quoted
         let pgData = try SchemaMapper.convertToPostgresData(value)
 
         var query = repo.query(T.self)
             .where { _ in QueryCondition(sql: "\(col) = ?", parameters: [pgData]) }
 
         if let existing = data {
-            let metadata = await SchemaRegistry.shared.register(T.self)
             if let pkField = metadata.primaryKeyField,
                let id = extractPrimaryKey(from: existing, fieldName: pkField) {
                 let pkCol = pkField.snakeCase().quoted
@@ -453,6 +473,7 @@ public struct Changeset<T: Schema>: Sendable {
     ///
     /// Throws `SpectroError.validationError` if the changeset is invalid.
     public func applyChanges() throws -> [String: any Sendable] {
+        try validatePermitted()
         guard isValid else {
             let allErrors = errors.flatMap { field, msgs in
                 msgs.map { "\(field) \($0)" }
@@ -471,6 +492,7 @@ public struct Changeset<T: Schema>: Sendable {
     ///
     /// Throws `SpectroError.validationError` if the changeset is invalid.
     public func applyToInstance() throws -> T {
+        try validatePermitted()
         guard isValid else {
             let allErrors = errors.flatMap { field, msgs in
                 msgs.map { "\(field) \($0)" }
@@ -538,14 +560,27 @@ public struct Changeset<T: Schema>: Sendable {
         return mirror.displayStyle == .optional && mirror.children.isEmpty
     }
 
-    /// Convert a value to Double for numeric validation.
-    private func toDouble(_ value: Any) -> Double? {
+    /// A numeric value as a decimal, so decimals compare exactly. A non-finite one is not validated.
+    private func toDecimal(_ value: Any) -> Decimal? {
         switch value {
-        case let v as Decimal: return NSDecimalNumber(decimal: v).doubleValue
-        case let v as Int:    return Double(v)
-        case let v as Double: return v
-        case let v as Float:  return Double(v)
+        case let v as Decimal: return v
+        case let v as Int:    return Decimal(v)
+        case let v as Double: return v.isFinite ? Self.decimal(v) : nil
+        case let v as Float:  return v.isFinite ? Self.decimal(v) : nil
         default: return nil
         }
+    }
+
+    /// A floating value as the shortest decimal that reads back as it, such as `0.1`, rather
+    /// than its binary approximation. The conversion keeps the order of values.
+    private static func decimal<F: BinaryFloatingPoint & LosslessStringConvertible>(_ value: F) -> Decimal {
+        Decimal(string: value.description, locale: Locale(identifier: "en_US_POSIX")) ?? Decimal(Double(value))
+    }
+
+    /// Whether two values are equal as values of their types: `1` is not `"1"`. A present
+    /// optional compares as its value.
+    private func sameValue(_ value: Any, _ other: Any) -> Bool {
+        guard let value = value as? AnyHashable, let other = other as? AnyHashable else { return false }
+        return value == other
     }
 }

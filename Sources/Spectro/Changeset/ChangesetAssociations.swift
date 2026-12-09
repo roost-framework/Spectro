@@ -167,7 +167,7 @@ extension Changeset {
         }
 
         let box = AssociationKeyPath(value: keyPath)
-        let foreignKey = Self.foreignKeyProperty(foreignKey, of: Related.self)
+        let foreignKey = Self.foreignKeyProperty(foreignKey ?? info.declaredForeignKey, of: Related.self)
         let isLoaded = children.map { child in child.data.flatMap(recordKey).map { byKey[$0.key] != nil } ?? false }
         copy.associationWrites.append((name, { parent, repo in
             let parentKey = try Self.primaryKey(of: parent)
@@ -204,7 +204,8 @@ extension Changeset {
         child makeChild: (Related?) -> Changeset<Related>?
     ) -> Changeset<T> {
         let name = T._keyPathToColumn[keyPath] ?? "\(keyPath)"
-        guard T()[keyPath: keyPath].relationshipInfo.kind == .hasOne else {
+        let info = T()[keyPath: keyPath].relationshipInfo
+        guard info.kind == .hasOne else {
             return addError(name, message: "is not a has-one relationship")
         }
         var loaded: Related?
@@ -228,7 +229,7 @@ extension Changeset {
         }
 
         let box = AssociationKeyPath(value: keyPath)
-        let foreignKey = Self.foreignKeyProperty(foreignKey, of: Related.self)
+        let foreignKey = Self.foreignKeyProperty(foreignKey ?? info.declaredForeignKey, of: Related.self)
         copy.associationWrites.append((name, { parent, repo in
             if let removed {
                 try await repo.delete(Related.self, id: try Changeset<Related>.primaryKey(of: removed))
@@ -418,7 +419,8 @@ extension Changeset {
         return (info?.valueType.cast(value) as? any Hashable).map { AnyHashable($0) }
     }
 
-    /// A foreign key given as a property or a column name, as the related property name.
+    /// A foreign key given as a property or a column name, as the related property name;
+    /// without one, the conventional key.
     private static func foreignKeyProperty<S: Schema>(_ foreignKey: String?, of type: S.Type) -> String {
         let name = foreignKey ?? PreloadQuery<T>.conventionalForeignKey(for: T.self)
         let fields = SchemaRegistry.extractMetadata(from: S.self).fields

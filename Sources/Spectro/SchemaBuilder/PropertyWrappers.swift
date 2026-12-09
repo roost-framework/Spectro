@@ -1,16 +1,32 @@
 import Foundation
-import PostgresKit
+import Logging
+import PostgresNIO
 
 // MARK: - Relationship Load Assertion
 //
 // Like Ecto's %Ecto.Association.NotLoaded{}, accessing a relationship that
 // hasn't been preloaded is almost always a bug. In debug builds, we assert
-// to catch this early. In release, we fall back to [] / nil silently.
+// to catch this early. In release, which must not take a server down, we fall
+// back to [] / nil and log an error.
+
+/// Spectro's own messages outside of queries, through the application's `LoggingSystem`.
+/// Unlike `DatabaseConfiguration.logger`, it is always on: a relationship wrapper cannot
+/// reach the configuration, and a read before loading is a bug to report.
+let spectroLogger = Logger(label: "Spectro")
 
 @inline(__always)
 func assertRelationLoaded<T>(_ relation: SpectroLazyRelation<T>, kind: String, type: Any.Type) {
-    assert(relation.isLoaded,
-        "\(kind)<\(type)> accessed before loading. Use .preload(\\.$relation) in your query, or check $relation.isLoaded first.")
+    guard !relation.isLoaded else { return }
+    assertionFailure(relationNotLoadedMessage(kind: kind, type: type))
+    logRelationNotLoaded(kind: kind, type: type)
+}
+
+func relationNotLoadedMessage(kind: String, type: Any.Type) -> String {
+    "\(kind)<\(type)> accessed before loading, so it reads as empty. Use .preload(\\.$relation) in your query, or check $relation.isLoaded first."
+}
+
+func logRelationNotLoaded(kind: String, type: Any.Type, to logger: Logger = spectroLogger) {
+    logger.error("\(relationNotLoadedMessage(kind: kind, type: type))")
 }
 
 // MARK: - Column Name Override Protocol
@@ -120,6 +136,12 @@ public struct ForeignKey<T: ForeignKeyValue>: Sendable, ForeignKeyWrapperProtoco
 // by writing to the projected value key path (\.$posts, \.$user, etc.).
 // The projectedValue setter is what makes WritableKeyPath work.
 
+/// A has-many relationship: records of `T` hold a key to this record.
+///
+/// `foreignKey` names the **column** of `T`'s table that refers to this record, such as
+/// `@HasMany(foreignKey: "author_id")`; without it, the convention is the snake_cased type name
+/// with `_id`. Preloads and `castAssoc` use it unless their call names another, and also accept
+/// a property name; the lazy loader `@Schema` generates uses it as the column, as written.
 @propertyWrapper
 public struct HasMany<T: Schema>: Sendable {
     private var lazyRelation: SpectroLazyRelation<[T]>
@@ -127,7 +149,7 @@ public struct HasMany<T: Schema>: Sendable {
 
     /// The loaded array. Triggers a debug assertion if accessed before preloading,
     /// similar to Ecto's `%Ecto.Association.NotLoaded{}`. In release builds,
-    /// returns `[]` as a safe fallback. Use `$relation.isLoaded` to check first.
+    /// returns `[]` and logs an error. Use `$relation.isLoaded` to check first.
     public var wrappedValue: [T] {
         get {
             assertRelationLoaded(lazyRelation, kind: "HasMany", type: T.self)
@@ -171,13 +193,16 @@ public struct HasMany<T: Schema>: Sendable {
     }
 }
 
+/// A has-one relationship: a record of `T` holds a key to this record.
+///
+/// `foreignKey` names the **column** of `T`'s table, as for ``HasMany``.
 @propertyWrapper
 public struct HasOne<T: Schema>: Sendable {
     private var lazyRelation: SpectroLazyRelation<T?>
     public let foreignKey: String?
 
     /// The loaded value. Triggers a debug assertion if accessed before preloading.
-    /// In release builds, returns `nil` as a safe fallback.
+    /// In release builds, returns `nil` and logs an error.
     public var wrappedValue: T? {
         get {
             assertRelationLoaded(lazyRelation, kind: "HasOne", type: T.self)
@@ -217,13 +242,21 @@ public struct HasOne<T: Schema>: Sendable {
     }
 }
 
+/// A belongs-to relationship: this record holds the key of a `T`.
+///
+/// Unlike ``HasMany`` and ``HasOne``, `foreignKey` names the **property** of this schema that
+/// holds the key, a `@ForeignKey` such as `@BelongsTo(foreignKey: "writerId")`. `@Schema`
+/// generates a lazy loader only when that `@ForeignKey` property exists, and warns otherwise.
+/// Preloads also accept the column name. Without `foreignKey`, the lazy loader expects the
+/// relationship's name with `Id`, such as `authorId` for `author`, while preloads expect `T`'s
+/// type name with `Id`, such as `userId` for `User`: declare it when the two differ.
 @propertyWrapper
 public struct BelongsTo<T: Schema>: Sendable {
     private var lazyRelation: SpectroLazyRelation<T?>
     public let foreignKey: String?
 
     /// The loaded value. Triggers a debug assertion if accessed before preloading.
-    /// In release builds, returns `nil` as a safe fallback.
+    /// In release builds, returns `nil` and logs an error.
     public var wrappedValue: T? {
         get {
             assertRelationLoaded(lazyRelation, kind: "BelongsTo", type: T.self)
@@ -268,7 +301,7 @@ public struct ManyToMany<T: Schema>: Sendable {
     private var lazyRelation: SpectroLazyRelation<[T]>
 
     /// The loaded array. Triggers a debug assertion if accessed before preloading.
-    /// In release builds, returns `[]` as a safe fallback.
+    /// In release builds, returns `[]` and logs an error.
     public var wrappedValue: [T] {
         get {
             assertRelationLoaded(lazyRelation, kind: "ManyToMany", type: T.self)

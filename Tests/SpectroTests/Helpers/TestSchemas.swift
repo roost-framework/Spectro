@@ -392,3 +392,41 @@ struct TestPost: Schema, SchemaBuilder {
         return post
     }
 }
+
+// MARK: - Declared Foreign Key Schemas
+
+/// Relationships whose foreign key differs from the naming convention (`declWriterId`).
+@Schema("decl_writers")
+struct DeclWriter {
+    @ID var id: UUID
+    @Column var name: String
+    @HasMany(foreignKey: "author_id") var essays: [DeclEssay]
+    @HasOne(foreignKey: "author_id") var bio: DeclBio?
+}
+
+@Schema("decl_essays")
+struct DeclEssay {
+    @ID var id: UUID
+    @Column var title: String
+    @ForeignKey var authorId: UUID
+    @BelongsTo(foreignKey: "authorId") var writer: DeclWriter?
+}
+
+@Schema("decl_bios")
+struct DeclBio {
+    @ID var id: UUID
+    @Column var text: String
+    @ForeignKey var authorId: UUID
+}
+
+extension DeclWriter {
+    /// Recreate the tables of the declared foreign key schemas, empty.
+    static func createTables(_ repo: GenericDatabaseRepo) async throws {
+        for table in ["decl_bios", "decl_essays", "decl_writers"] {
+            try await repo.executeRawSQL("DROP TABLE IF EXISTS \(table.quoted)")
+        }
+        try await repo.executeRawSQL(#"CREATE TABLE "decl_writers" ("id" UUID PRIMARY KEY DEFAULT gen_random_uuid(), "name" TEXT NOT NULL)"#)
+        try await repo.executeRawSQL(#"CREATE TABLE "decl_essays" ("id" UUID PRIMARY KEY DEFAULT gen_random_uuid(), "title" TEXT NOT NULL, "author_id" UUID NOT NULL REFERENCES "decl_writers"("id"))"#)
+        try await repo.executeRawSQL(#"CREATE TABLE "decl_bios" ("id" UUID PRIMARY KEY DEFAULT gen_random_uuid(), "text" TEXT NOT NULL, "author_id" UUID NOT NULL REFERENCES "decl_writers"("id"))"#)
+    }
+}

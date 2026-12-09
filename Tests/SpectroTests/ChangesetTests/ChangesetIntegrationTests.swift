@@ -31,6 +31,23 @@ extension DatabaseIntegrationTests {
             #expect(fetched?.name == "Carol")
         }
 
+        @Test("validateUniqueness checks a renamed field's own column")
+        func validateUniquenessCustomColumn() async throws {
+            let repo = try await TestDatabase.sharedRepo()
+            try await repo.executeRawSQL("""
+                CREATE TABLE IF NOT EXISTS "test_column_overrides" (
+                    "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                    "display_name" TEXT NOT NULL, "email" TEXT NOT NULL
+                )
+                """)
+            try await repo.executeRawSQL(#"TRUNCATE "test_column_overrides""#)
+            _ = try await repo.insert(Changeset<TestColumnOverride>.cast(nil,
+                params: ["name": "Alice", "email": "a@test.com"], permitted: ["name", "email"]))
+            let taken = try await Changeset<TestColumnOverride>.cast(nil, params: ["name": "Alice"], permitted: ["name"])
+                .validateUniqueness("name", repo: repo)
+            #expect(taken.errors["name"] == ["has already been taken"])
+        }
+
         private func withCleanTable(_ body: (GenericDatabaseRepo) async throws -> Void) async throws {
             let repo = try await TestDatabase.sharedRepo()
             try await repo.executeRawSQL("""

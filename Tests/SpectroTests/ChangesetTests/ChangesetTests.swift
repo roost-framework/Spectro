@@ -38,15 +38,27 @@ struct ChangesetTests {
         #expect(cs.getChange("createdAt") is Date)
     }
 
-    @Test("cast drops unknown permitted fields and preserves nullable values")
-    func castUnknownAndNullable() {
+    @Test("cast ignores unknown params and preserves nullable values")
+    func castUnknownAndNullable() throws {
         let cs = Changeset<TestUserWithBio>.cast(nil, params: [
             "bio": Optional<String>.none as any Sendable, "missing": "ignored"
-        ], permitted: ["bio", "missing"])
+        ], permitted: ["bio"])
         #expect(cs.isValid)
         #expect(cs.changes.keys.sorted() == ["bio"])
+        _ = try cs.applyChanges()
         let invalid = Changeset<TestUser>.cast(nil, params: ["age": Optional<Int>.none as any Sendable], permitted: ["age"])
         #expect(!invalid.isValid)
+    }
+
+    @Test("Permitting a field the schema lacks fails when the changeset is applied")
+    func castUnknownPermittedField() {
+        let cs = Changeset<TestUserWithBio>.cast(nil, params: ["bio": "x"], permitted: ["bio", "missing"])
+        let isMissing: @Sendable (any Error) -> Bool = {
+            if case SpectroError.invalidField(_, "missing") = $0 { return true }
+            return false
+        }
+        #expect { try cs.applyChanges() } throws: { isMissing($0) }
+        #expect { try cs.applyToInstance() } throws: { isMissing($0) }
     }
 
     @Test("cast distinguishes JSON booleans from numeric NSNumbers")
@@ -297,7 +309,26 @@ struct ChangesetTests {
         #expect(cs.errors["email"]?.first == "must be a valid email")
     }
 
+    @Test("validateFormat with an invalid pattern fails the validation")
+    func formatInvalidPattern() {
+        let cs = Changeset<TestUser>.cast(nil, params: ["email": "alice@example.com"], permitted: ["email"])
+            .validateFormat("email", pattern: "([a-z")
+        #expect(!cs.isValid)
+        #expect(cs.errors["email"] == ["has invalid format"])
+    }
+
     // MARK: - validateInclusion
+
+    @Test("validateInclusion and validateExclusion compare values with their types")
+    func inclusionTyped() {
+        let age = Changeset<TestUser>.cast(nil, params: ["age": 1], permitted: ["age"])
+        #expect(!age.validateInclusion("age", in: ["1", "2"]).isValid)
+        #expect(age.validateInclusion("age", in: [1, 2]).isValid)
+        #expect(age.validateExclusion("age", in: ["1"]).isValid)
+        #expect(!age.validateExclusion("age", in: [1]).isValid)
+        let name = Changeset<TestUserWithBio>(data: TestUserWithBio(name: "Ana", email: "a@b.c", bio: "x"))
+        #expect(name.validateInclusion("bio", in: ["x"]).isValid)
+    }
 
     @Test("validateInclusion passes for included value")
     func inclusionValid() {
@@ -361,6 +392,18 @@ struct ChangesetTests {
             .validateNumber("age", greaterThanOrEqualTo: 0, lessThanOrEqualTo: 120)
         #expect(!cs.isValid)
         #expect(cs.errors["age"]?.count == 1)
+    }
+
+    @Test("validateNumber compares decimals as decimals")
+    func numberDecimal() {
+        let big = Changeset<TypedArticle>.cast(nil, params: ["price": Decimal(string: "12345678901234567.89")!], permitted: ["price"])
+        // As a Double, the value rounds up to the bound.
+        #expect(big.validateNumber("price", lessThan: 12345678901234568).isValid)
+        #expect(!big.validateNumber("price", greaterThanOrEqualTo: 12345678901234568).isValid)
+        let tenth = Changeset<TypedArticle>.cast(nil, params: ["price": Decimal(string: "0.1")!], permitted: ["price"])
+        #expect(tenth.validateNumber("price", equalTo: 0.1).isValid)
+        let near = Changeset<TypedArticle>.cast(nil, params: ["price": Decimal(string: "0.30000000000000001")!], permitted: ["price"])
+        #expect(near.validateNumber("price", greaterThan: 0.3).isValid)
     }
 
     // MARK: - validateCustom
