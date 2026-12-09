@@ -195,9 +195,10 @@ public struct PreloadQuery<T: Schema>: Sendable {
         let box = KPBox(value: keyPath)
 
         if relInfo.kind == .belongsTo {
-            let fk = foreignKey ?? relInfo.declaredForeignKey ?? conventionalForeignKey(for: Related.self)
+            let name = T._keyPathToColumn[keyPath] ?? keyPath.propertyName ?? "\(keyPath)"
+            let fk = foreignKey ?? relInfo.declaredForeignKey ?? conventionalBelongsToKey(name)
             return { entities, repo in
-                try await batchLoadBelongsTo(entities: entities, keyPath: box.value, foreignKey: fk, repo: repo, customize: customize)
+                try await batchLoadBelongsTo(entities: entities, keyPath: box.value, relationship: name, foreignKey: fk, repo: repo, customize: customize)
             }
         }
         let fk = foreignKey ?? relInfo.declaredForeignKey ?? conventionalForeignKey(for: T.self)
@@ -394,11 +395,13 @@ public struct PreloadQuery<T: Schema>: Sendable {
     private static func batchLoadBelongsTo<Related: Schema>(
         entities: [T],
         keyPath: WritableKeyPath<T, SpectroLazyRelation<Related?>>,
-        foreignKey: String,      // Column on T that holds the related entity's ID
+        relationship: String,
+        foreignKey: String,      // Property or column on T that holds the related entity's ID
         repo: any Repo,
         customize: PreloadCustomization<Related>?
     ) async throws -> [T] {
         let foreignKey = await propertyName(foreignKey, in: T.self)
+        try checkBelongsToKey(foreignKey, of: relationship, to: Related.self)
         var seen = Set<AnyHashable>()
         var relatedParams: [PostgresData] = []
         for entity in entities {
@@ -541,9 +544,32 @@ public struct PreloadQuery<T: Schema>: Sendable {
         return nil
     }
 
-    /// Convention-based FK: "User" → "userId", "BlogPost" → "blogPostId".
+    /// Convention-based FK of a has-many, has-one or many-to-many relationship, on the other
+    /// table: "User" → "userId", "BlogPost" → "blogPostId".
     static func conventionalForeignKey(for type: any Schema.Type) -> String {
         let name = String(describing: type)
         return name.prefix(1).lowercased() + name.dropFirst() + "Id"
+    }
+
+    /// Convention-based FK of a belongs-to relationship, as in Ecto: the relationship's name
+    /// with "Id", whatever the related type: "owner" → "ownerId".
+    static func conventionalBelongsToKey(_ relationship: String) -> String {
+        relationship + "Id"
+    }
+
+    /// Throws when `T` has no property `foreignKey` for the belongs-to `relationship`, naming
+    /// the key looked for and the fix, instead of leaving the relationship unloaded.
+    static func checkBelongsToKey<Related: Schema>(_ foreignKey: String, of relationship: String, to related: Related.Type) throws {
+        let exists = Mirror(reflecting: T()).children.contains { child in
+            guard let label = child.label else { return false }
+            return (label.hasPrefix("_") ? String(label.dropFirst()) : label) == foreignKey
+        }
+        guard !exists else { return }
+        throw SpectroError.relationshipError(
+            from: String(describing: T.self),
+            to: String(describing: Related.self),
+            reason: "@BelongsTo '\(relationship)' looks for its key in '\(foreignKey)' (column '\(foreignKey.snakeCase())'), "
+                + "which \(T.self) does not have. Name the @ForeignKey property that holds it with @BelongsTo(foreignKey:)"
+        )
     }
 }

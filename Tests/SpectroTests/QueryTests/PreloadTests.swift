@@ -211,6 +211,22 @@ struct PreloadTests {
         }
     }
 
+    @Test("Lazy has-many and has-one loaders take the foreign key as a property name or a column, as preload does")
+    func lazyLoaderForeignKeyForms() async throws {
+        let repo = try await TestDatabase.sharedRepo()
+        try await DeclWriter.createTables(repo)
+        let ana = try await repo.insert(DeclWriter(name: "Ana"))
+        _ = try await repo.insert(DeclEssay(title: "One", authorId: ana.id))
+        _ = try await repo.insert(DeclBio(text: "Ana's", authorId: ana.id))
+
+        for key in ["authorId", "author_id"] {
+            let essays = try await SpectroLazyRelation<[DeclEssay]>.hasManyLoader(parentId: ana.id, foreignKey: key)(repo)
+            #expect(essays.map(\.title) == ["One"])
+            let bio = try await SpectroLazyRelation<DeclBio?>.hasOneLoader(parentId: ana.id, foreignKey: key)(repo)
+            #expect(bio?.text == "Ana's")
+        }
+    }
+
     @Test("Preload uses the foreign key declared on the relationship")
     func preloadDeclaredFK() async throws {
         let repo = try await TestDatabase.sharedRepo()

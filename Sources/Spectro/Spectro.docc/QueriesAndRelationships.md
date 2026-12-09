@@ -114,7 +114,7 @@ let users = try await repo.query(User.self)
     .all()
 ```
 
-Use the projected relationship key path, such as `\.$posts`. Preloading batches related records for the selected parents instead of issuing one query per parent. Supply `foreignKey:` when the field does not follow the naming convention. Chain preloads to load multiple relationships.
+Use the projected relationship key path, such as `\.$posts`. Preloading batches related records for the selected parents instead of issuing one query per parent. Supply `foreignKey:` when the field does not follow the naming convention: for a ``HasMany`` or ``HasOne``, the parent type's name with `Id` on the related table; for a ``BelongsTo``, as in Ecto, the relationship's name with `Id`, so `@BelongsTo var owner: User?` reads `ownerId`, both when preloaded and when loaded lazily. A belongs-to preload whose key does not exist throws an error naming the key it looked for. Chain preloads to load multiple relationships.
 
 ```swift
 let authors = try await repo.query(User.self)

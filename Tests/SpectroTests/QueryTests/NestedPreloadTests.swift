@@ -48,6 +48,23 @@ struct NestAuthorGenre {
     @ForeignKey var nestGenreId: UUID
 }
 
+/// A belongs-to named for its role: its key is the relationship's name with `Id`, as in Ecto.
+@Schema("nest_reviews")
+struct NestReview {
+    @ID var id: UUID
+    @ForeignKey var reviewerId: UUID
+    @BelongsTo var reviewer: NestEditor?
+}
+
+/// A belongs-to whose key follows the related type's name, not the relationship's, and
+/// does not declare it: `@Schema` warns, and preloads throw.
+@Schema("nest_notes")
+struct NestNote {
+    @ID var id: UUID
+    @ForeignKey var nestEditorId: UUID
+    @BelongsTo var editor: NestEditor?
+}
+
 extension DatabaseIntegrationTests {
 @Suite("Nested and customized preloads", .serialized)
 struct NestedPreloadTests {
@@ -67,6 +84,12 @@ struct NestedPreloadTests {
         try await repo.executeRawSQL(#"CREATE TABLE "nest_chapters" ("id" UUID PRIMARY KEY DEFAULT gen_random_uuid(), "number" INTEGER NOT NULL, "nest_book_id" UUID NOT NULL)"#)
         try await repo.executeRawSQL(#"CREATE TABLE "nest_genres" ("id" UUID PRIMARY KEY DEFAULT gen_random_uuid(), "name" TEXT NOT NULL)"#)
         try await repo.executeRawSQL(#"CREATE TABLE "nest_author_genres" ("id" UUID PRIMARY KEY DEFAULT gen_random_uuid(), "nest_author_id" UUID NOT NULL, "nest_genre_id" UUID NOT NULL)"#)
+
+        for table in ["nest_reviews", "nest_notes"] {
+            try await repo.executeRawSQL("DROP TABLE IF EXISTS \(table.quoted)")
+        }
+        try await repo.executeRawSQL(#"CREATE TABLE "nest_reviews" ("id" UUID PRIMARY KEY DEFAULT gen_random_uuid(), "reviewer_id" UUID NOT NULL)"#)
+        try await repo.executeRawSQL(#"CREATE TABLE "nest_notes" ("id" UUID PRIMARY KEY DEFAULT gen_random_uuid(), "nest_editor_id" UUID NOT NULL)"#)
 
         let editor = try await repo.insert(NestEditor(name: "Eve"))
         let ana = try await repo.insert(NestAuthor(name: "Ana"))
@@ -159,6 +182,41 @@ struct NestedPreloadTests {
                 .preload(\.$books, foreignKey: "nest_author_id").all()
             #expect(byColumn.map(\.books.count) == [2, 1])
             #expect(try await repo.preload([NestAuthor](), \.$books).isEmpty)
+        }
+    }
+
+    @Test("A belongs-to finds its key by the relationship's name, whether preloaded or loaded lazily")
+    func belongsToKeyFollowsRelationshipName() async throws {
+        try await withLibrary { repo, editor in
+            _ = try await repo.insert(NestReview(reviewerId: editor.id))
+            let review = try #require(try await repo.query(NestReview.self).first())
+
+            let preloaded = try await repo.query(NestReview.self).preload(\.$reviewer).all()
+            #expect(preloaded.map { $0.reviewer?.name } == ["Eve"])
+            #expect(try await repo.preload(review, \.$reviewer).reviewer?.name == "Eve")
+
+            var lazy = review.$reviewer
+            #expect(try await lazy.load(using: repo)?.name == "Eve")
+            #expect(try await review.$reviewer.load(from: review, relatedType: NestEditor.self, using: repo)?.name == "Eve")
+        }
+    }
+
+    @Test("A belongs-to whose conventional key does not exist names it and says to declare foreignKey:")
+    func belongsToMissingConventionalKey() async throws {
+        try await withLibrary { repo, editor in
+            _ = try await repo.insert(NestNote(nestEditorId: editor.id))
+            do {
+                _ = try await repo.query(NestNote.self).preload(\.$editor).all()
+                Issue.record("expected the preload to throw")
+            } catch {
+                let message = "\(error)"
+                #expect(message.contains("'editor'"))
+                #expect(message.contains("'editor_id'"))
+                #expect(message.contains("@BelongsTo(foreignKey:"))
+            }
+            // Declared, it loads.
+            let notes = try await repo.query(NestNote.self).preload(\.$editor, foreignKey: "nestEditorId").all()
+            #expect(notes.map { $0.editor?.name } == ["Eve"])
         }
     }
 }

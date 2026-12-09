@@ -170,7 +170,7 @@ public struct SpectroLazyRelation<T: Sendable>: Sendable {
     ///
     /// - Parameters:
     ///   - parentId: The parent entity's primary key value (any `PrimaryKeyType`: UUID, Int, String, etc.).
-    ///   - foreignKey: The column on the child table that references the parent (already snake_cased).
+    ///   - foreignKey: The property or the column of the child that references the parent, as preload accepts.
     /// - Returns: A `@Sendable` closure suitable for `withLoader(_:)`.
     public static func hasManyLoader<Child: Schema, PK: PrimaryKeyType>(
         parentId: PK,
@@ -178,7 +178,7 @@ public struct SpectroLazyRelation<T: Sendable>: Sendable {
     ) -> @Sendable (GenericDatabaseRepo) async throws -> [Child] where T == [Child] {
         return { repo in
             let condition = QueryCondition(
-                sql: "\(foreignKey.quoted) = ?",
+                sql: "\(await foreignKeyColumn(foreignKey, in: Child.self).quoted) = ?",
                 parameters: [parentId.toPostgresData()]
             )
             return try await repo.query(Child.self).where { _ in condition }.all()
@@ -191,7 +191,7 @@ public struct SpectroLazyRelation<T: Sendable>: Sendable {
     ///
     /// - Parameters:
     ///   - parentId: The parent entity's primary key value (any `PrimaryKeyType`: UUID, Int, String, etc.).
-    ///   - foreignKey: The column on the child table that references the parent (already snake_cased).
+    ///   - foreignKey: The property or the column of the child that references the parent, as preload accepts.
     /// - Returns: A `@Sendable` closure suitable for `withLoader(_:)`.
     public static func hasOneLoader<Child: Schema, PK: PrimaryKeyType>(
         parentId: PK,
@@ -199,7 +199,7 @@ public struct SpectroLazyRelation<T: Sendable>: Sendable {
     ) -> @Sendable (GenericDatabaseRepo) async throws -> Child? where T == Child? {
         return { repo in
             let condition = QueryCondition(
-                sql: "\(foreignKey.quoted) = ?",
+                sql: "\(await foreignKeyColumn(foreignKey, in: Child.self).quoted) = ?",
                 parameters: [parentId.toPostgresData()]
             )
             return try await repo.query(Child.self).where { _ in condition }.first()
@@ -297,8 +297,28 @@ extension SpectroLazyRelation {
                 using: repo
             )
         case .belongsTo:
-            let fk = relationshipInfo.foreignKey
-                ?? PreloadQuery<Related>.conventionalForeignKey(for: Related.self)
+            let fk: String
+            if let declared = relationshipInfo.declaredForeignKey {
+                fk = declared
+            } else {
+                // The wrapper does not know its own name: find it among the parent's undeclared
+                // belongs-to relationships of this type.
+                let names = Mirror(reflecting: parent).children.compactMap { child -> String? in
+                    guard let label = child.label, let wrapper = child.value as? BelongsTo<Related>,
+                          (wrapper.foreignKey ?? "").isEmpty else { return nil }
+                    return label.hasPrefix("_") ? String(label.dropFirst()) : label
+                }
+                guard names.count == 1 else {
+                    throw SpectroError.relationshipError(
+                        from: String(describing: Parent.self),
+                        to: String(describing: Related.self),
+                        reason: "\(Parent.self) has \(names.count) @BelongsTo relationships to \(Related.self) without a foreignKey: "
+                            + "load one with load(using:) or preload, or declare it with @BelongsTo(foreignKey:)"
+                    )
+                }
+                fk = PreloadQuery<Parent>.conventionalBelongsToKey(names[0])
+                try PreloadQuery<Parent>.checkBelongsToKey(fk, of: names[0], to: Related.self)
+            }
             return try await RelationshipLoader.loadBelongsTo(
                 for: parent,
                 relationship: relationshipInfo.name,
@@ -314,4 +334,11 @@ extension SpectroLazyRelation {
             )
         }
     }
+}
+
+/// The column of `type` for a foreign key given as a property name or as a column, so a lazy
+/// loader reads `foreignKey:` as preload does. A name that is neither is used as written.
+private func foreignKeyColumn<S: Schema>(_ foreignKey: String, in type: S.Type) async -> String {
+    let fields = await SchemaRegistry.shared.register(type).fields
+    return (fields.first { $0.name == foreignKey } ?? fields.first { $0.databaseName == foreignKey })?.databaseName ?? foreignKey
 }

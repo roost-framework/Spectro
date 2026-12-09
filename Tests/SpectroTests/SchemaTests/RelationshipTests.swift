@@ -139,10 +139,9 @@ struct RelationshipTests {
         #expect(fk == "testUserId")
     }
 
-    @Test("BelongsTo FK derives from related type, not parent type")
+    @Test("BelongsTo FK derives from the relationship's name, not a type's, as in Ecto")
     func belongsToForeignKeyDerivation() {
-        // For Post belongsTo User, FK should derive from User → "relUserId", not from Post → "relPostId"
-        let fk = PreloadQuery<RelPost>.conventionalForeignKey(for: RelUser.self)
-        #expect(fk == "relUserId")
+        // `@BelongsTo var owner: RelUser?` → "ownerId", not "relUserId".
+        #expect(PreloadQuery<RelPost>.conventionalBelongsToKey("owner") == "ownerId")
     }
 }

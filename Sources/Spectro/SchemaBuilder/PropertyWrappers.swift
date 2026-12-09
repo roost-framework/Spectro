@@ -141,7 +141,7 @@ public struct ForeignKey<T: ForeignKeyValue>: Sendable, ForeignKeyWrapperProtoco
 /// `foreignKey` names the **column** of `T`'s table that refers to this record, such as
 /// `@HasMany(foreignKey: "author_id")`; without it, the convention is the snake_cased type name
 /// with `_id`. Preloads and `castAssoc` use it unless their call names another, and also accept
-/// a property name; the lazy loader `@Schema` generates uses it as the column, as written.
+/// a property name, as does the lazy loader `@Schema` generates.
 @propertyWrapper
 public struct HasMany<T: Schema>: Sendable {
     private var lazyRelation: SpectroLazyRelation<[T]>
@@ -247,9 +247,10 @@ public struct HasOne<T: Schema>: Sendable {
 /// Unlike ``HasMany`` and ``HasOne``, `foreignKey` names the **property** of this schema that
 /// holds the key, a `@ForeignKey` such as `@BelongsTo(foreignKey: "writerId")`. `@Schema`
 /// generates a lazy loader only when that `@ForeignKey` property exists, and warns otherwise.
-/// Preloads also accept the column name. Without `foreignKey`, the lazy loader expects the
-/// relationship's name with `Id`, such as `authorId` for `author`, while preloads expect `T`'s
-/// type name with `Id`, such as `userId` for `User`: declare it when the two differ.
+/// Preloads also accept the column name. Without `foreignKey`, the key is the relationship's
+/// name with `Id`, as in Ecto, whatever `T` is: `@BelongsTo var owner: User?` reads `ownerId`
+/// (column `owner_id`) when preloaded and when loaded lazily. A preload of a relationship whose
+/// key does not exist throws, naming the key it looked for.
 @propertyWrapper
 public struct BelongsTo<T: Schema>: Sendable {
     private var lazyRelation: SpectroLazyRelation<T?>
