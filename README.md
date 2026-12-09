@@ -10,6 +10,7 @@ Browse guides and searchable API reference in the [documentation for the latest 
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Documentation website](https://roost-framework.github.io/Spectro/docs/latest/)
+- [Upgrading to 3.0](docs/UPGRADING-3.0.md)
 - [Upgrading to 2.1](docs/UPGRADING-2.1.md)
 - [Quick Start](#quick-start)
 - [Schema Definition](#schema-definition)
@@ -109,7 +110,7 @@ Pin a version in your `Mintfile`:
 roost-framework/Spectro@3.0.0
 ```
 
-For existing applications, read the [2.1 upgrade guide](docs/UPGRADING-2.1.md) and [release notes](CHANGELOG.md). Applications updating from 1.x should also follow the [2.0 upgrade guide](docs/UPGRADING-2.0.md).
+Applications updating from 2.x should read the [3.0 upgrade guide](docs/UPGRADING-3.0.md) and the [release notes](CHANGELOG.md). Those updating from an earlier release should also follow the [2.1 upgrade guide](docs/UPGRADING-2.1.md), and from 1.x the [2.0 upgrade guide](docs/UPGRADING-2.0.md).
 
 `spectro --version` reports the CLI version. For development against a local checkout, use the [local dependency and CLI setup](docs/MIGRATIONS.md#set-up-a-target).
 
@@ -118,6 +119,7 @@ For existing applications, read the [2.1 upgrade guide](docs/UPGRADING-2.1.md) a
 ### 1. Define a schema
 
 ```swift
+import Foundation
 import Spectro
 
 @Schema("users")
@@ -131,7 +133,7 @@ struct User {
 
 The `@Schema` macro generates `Schema`, `SchemaBuilder`, and `Encodable` conformance at compile time -- no manual `init()`, `build(from:)`, or `encode(to:)` required.
 
-### 2. Connect and query
+### 2. Connect, create the table, and query
 
 ```swift
 let spectro = try Spectro(
@@ -140,26 +142,32 @@ let spectro = try Spectro(
     password: "postgres",
     database: "myapp_dev"
 )
+let repo = spectro.repository()
 
-// Insert
-let user = try await spectro.insert(User())
+// Create the table. Applications use migrations instead; see the CLI Reference.
+try await repo.executeRawSQL("""
+    CREATE TABLE IF NOT EXISTS users (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        name TEXT NOT NULL,
+        email TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+
+// Insert; the database generates the id
+let alice = try await repo.insert(User(name: "Alice", email: "alice@example.com"))
 
 // Query
-let repo = spectro.repository()
-let activeUsers = try await repo.query(User.self)
-    .where { $0.name == "John" }
+let users = try await repo.query(User.self)
+    .where { $0.name == "Alice" }
     .orderBy({ $0.createdAt }, .desc)
     .limit(10)
     .all()
 
-// Get by ID
-let found = try await spectro.get(User.self, id: someUUID)
-
-// Update
-let updated = try await spectro.update(User.self, id: someUUID, changes: ["name": "Jane"])
-
-// Delete
-try await spectro.delete(User.self, id: someUUID)
+// Get by ID, update, delete
+let found = try await repo.get(User.self, id: alice.id)
+let renamed = try await repo.update(User.self, id: alice.id, changes: ["name": "Alicia"])
+try await repo.delete(User.self, id: alice.id)
 
 // Shutdown (always call before releasing)
 await spectro.shutdown()
@@ -334,10 +342,9 @@ let repo = spectro.repository()
 let user = try await repo.insert(User(name: "Alice", email: "alice@example.com"))
 
 // Insert with explicit primary key (e.g. for seeding)
-let admin = try await repo.insert(
-    User(id: knownUUID, name: "Admin", email: "admin@example.com"),
-    includePrimaryKey: true
-)
+var seed = User(name: "Admin", email: "admin@example.com")
+seed.id = knownUUID
+let admin = try await repo.insert(seed, includePrimaryKey: true)
 
 // Get by primary key
 let found = try await repo.get(User.self, id: someUUID)
@@ -648,6 +655,14 @@ let total = try await base.count()
 .where { ($0.age >= 18) && ($0.isActive == true) }
 .where { !($0.status == "banned") }
 ```
+
+### Exact text comparisons
+
+Use `$0.name.binaryCollated() == value` (also available on nullable text fields)
+to compare exact bytes independently of the column or database collation. Ordering
+uses PostgreSQL's `C` collation, hence lexicographic UTF-8 order on UTF-8 databases.
+This does not normalize Unicode, fold case, change stored data, or alter an index's
+collation. An index used for these comparisons must have a matching collation.
 
 ### SQL fragments
 
@@ -1451,7 +1466,7 @@ swift build --product spectro
 swift test
 
 # Specific suite
-swift test --filter CoreFunctionalTests
+swift test --filter RepositoryTests
 
 # Query tests only
 swift test --filter QueryTests
@@ -1576,11 +1591,3 @@ Test crashes are failures. CI uses the exit status of `swift test`, including co
 ## License
 
 MIT
-
-### Exact text comparisons
-
-Use `$0.name.binaryCollated() == value` (also available on nullable text fields)
-to compare exact bytes independently of the column or database collation. Ordering
-uses PostgreSQL's `C` collation, hence lexicographic UTF-8 order on UTF-8 databases.
-This does not normalize Unicode, fold case, change stored data, or alter an index's
-collation. An index used for these comparisons must have a matching collation.

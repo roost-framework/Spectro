@@ -12,7 +12,7 @@ These docs describe Spectro **2.1.0**. See the [release notes](../CHANGELOG.md),
 
 ## Build and preview
 
-Use Python 3 and a Swift toolchain whose DocC supports `docc merge`. The documentation toolchain can be newer than Spectro's Swift 6.0 minimum. `docc` is found on `PATH`, with `xcrun --find docc` as a macOS fallback.
+Use Python 3 and a Swift toolchain whose DocC supports `docc merge`. The documentation toolchain can be newer than Spectro's Swift 6.1 minimum. `docc` is found on `PATH`, with `xcrun --find docc` as a macOS fallback.
 
 From the repository root:
 
