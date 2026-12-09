@@ -962,6 +962,8 @@ let posts = try await repo.query(Post.self)
     .all()
 ```
 
+A `@BelongsTo` without `foreignKey:` reads its key from the relationship's name with `Id`, as Ecto's `belongs_to` does, whether preloaded or loaded lazily: `@BelongsTo var owner: User?` reads `ownerId` (column `owner_id`), not `userId`. When the key is named otherwise, declare it once on the relationship, `@BelongsTo(foreignKey: "userId") var owner: User?`; a preload of a relationship whose key does not exist throws an error that names the key it looked for. `@HasMany` and `@HasOne` keep their convention: the parent type's name with `Id`, on the other table.
+
 Customize the query that loads a relationship, and preload the related records' own relationships. Each level is still one query:
 
 ```swift
@@ -1013,7 +1015,17 @@ let (user, profile) = try await spectro.transaction { repo in
 
 Both `GenericDatabaseRepo` and `TransactionRepo` conform to the `Repo` protocol, so code that accepts `any Repo` works transparently inside and outside transactions. The `QueryExecutor` protocol allows `Query<T>` to execute against both pooled connections and pinned transaction connections.
 
-Nested transactions are not supported and will throw `SpectroError.transactionAlreadyStarted`. To recover from a failed step without aborting the whole transaction, run it in a savepoint:
+As in Ecto, statements through any other repository of the same `Spectro` instance inside the closure join the transaction: a repository captured before it started, `spectro.repository()`, or a lazy relationship load. So do statements from child tasks (`async let`, task groups) and `Task { }`, which take turns on the transaction's connection. A `Task { }` statement that runs after the transaction has ended throws `SpectroError.noActiveTransaction`. To run something outside the transaction on purpose, use `Task.detached`, which takes its own pooled connection:
+
+```swift
+try await spectro.transaction { tx in
+    _ = try await tx.insert(order)
+    try await AuditLog(repo: spectro.repository()).record("order")  // joins the transaction
+    try await Task.detached { try await spectro.insert(Attempt()) }.value  // commits on its own
+}
+```
+
+A nested `transaction`, through `tx` or any repository of the instance, is a savepoint of the outer one: it commits with it, or rolls back alone and throws `SpectroError.transactionFailed`, leaving the outer transaction usable. To roll back a failed step and get its error unchanged, use a savepoint directly:
 
 ```swift
 try await spectro.transaction { repo in
@@ -1054,24 +1066,34 @@ Errors a transaction's body throws come back wrapped in `SpectroError.transactio
 
 ### Simple aggregates
 
+Results take the column's type. With `amount: Decimal`, `quantity: Int`, and `placedAt: Date`:
+
 ```swift
 let total = try await repo.query(Order.self)
     .where { $0.status == "completed" }
-    .sum { $0.amount }         // Double?
+    .sum { $0.amount }         // Decimal?
 
 let average = try await repo.query(Order.self)
-    .avg { $0.amount }         // Double?
+    .avg { $0.amount }         // Decimal?
 
-let highest = try await repo.query(Order.self)
-    .max { $0.amount }         // Double?
+let units = try await repo.query(Order.self)
+    .sum { $0.quantity }       // Int?
 
-let lowest = try await repo.query(Order.self)
-    .min { $0.amount }         // Double?
+let meanUnits = try await repo.query(Order.self)
+    .avg { $0.quantity }       // Double?
+
+let latest = try await repo.query(Order.self)
+    .max { $0.placedAt }       // Date?
 
 let count = try await repo.query(Order.self)
     .where { $0.status == "completed" }
     .count()                   // Int
 ```
+
+- `sum` returns the column's type. An integer or floating-point sum is cast back to the column's SQL type, so a sum that does not fit, such as one above `Int.max`, throws instead of wrapping or rounding. A `Decimal` sum stays `numeric`.
+- `avg` returns `Decimal?` for a `Decimal` column and `Double?` for integer and floating-point columns.
+- `min` and `max` accept any `Comparable` column type, such as numbers, dates, and strings, and return that type.
+- Optional columns work the same way; their NULLs are ignored. Every aggregate returns `nil` for an empty set.
 
 ### Grouped aggregates
 
@@ -1597,13 +1619,9 @@ struct User: Schema, SchemaBuilder {
 }
 ```
 
-### Transaction already started
+### Nested transactions
 
-```
-SpectroError.transactionAlreadyStarted
-```
-
-Nested transactions are not supported. Keep all work within a single `transaction` closure, and use `TransactionRepo.savepoint` for steps that must roll back on their own.
+A `transaction` started inside another one, through the outer repository or the transaction's, is a savepoint of the outer transaction: it commits with it, or rolls back alone and throws `transactionFailed`, leaving the outer one usable. `SpectroError.transactionAlreadyStarted` is no longer thrown. To run a statement outside the current transaction on purpose, start it from `Task.detached`.
 
 ### Connection lifecycle
 

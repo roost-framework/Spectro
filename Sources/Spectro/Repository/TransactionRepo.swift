@@ -8,8 +8,11 @@ import PostgresNIO
 ///
 /// `query()` builds queries on the same connection, so they run inside the transaction too.
 ///
-/// Nested transactions are not supported and throw `SpectroError.transactionAlreadyStarted`.
-/// Use `savepoint(_:)` to roll back part of a transaction without aborting the rest.
+/// Statements through the repository the transaction started from, or any other repository of
+/// the same connection pool, also run in the transaction while the closure runs, as in Ecto.
+///
+/// A nested `transaction` is a savepoint that rolls back alone when it throws, wrapping the error
+/// in `SpectroError.transactionFailed`. `savepoint(_:)` does the same and rethrows the error unchanged.
 public actor TransactionRepo: Repo {
     private let context: TransactionContext
     private let operations: RepoOperations
@@ -90,8 +93,14 @@ public actor TransactionRepo: Repo {
         }
     }
 
+    /// A nested transaction, as through the repository the transaction started from: a savepoint
+    /// that commits with this transaction, or rolls back alone and throws
+    /// `SpectroError.transactionFailed`. The repository `work` receives stops working when it ends.
     public func transaction<T: Sendable>(_ work: @escaping @Sendable (any Repo) async throws -> T) async throws -> T {
-        throw SpectroError.transactionAlreadyStarted
+        savepointCount += 1
+        return try await context.savepoint(named: "spectro_sp_\(savepointCount)") { scope in
+            try await work(TransactionRepo(context: scope))
+        }
     }
 
     // MARK: - Savepoints

@@ -189,15 +189,20 @@ struct QueryWriteIntegrationTests {
                     let locked = try #require(try await holder.query(BulkItem.self).orderBy { $0.views }.limit(1).lock().first())
                     #expect(locked.views == 0)
 
-                    try await spectro.transaction { other in
-                        let free = try await other.query(BulkItem.self).orderBy { $0.views }.lock(.update, .skipLocked).all()
-                        #expect(free.map(\.views) == [1, 2])
-                    }
+                    // Detached: a transaction started in this task would join `holder`'s, which holds the lock.
+                    try await Task.detached {
+                        try await spectro.transaction { other in
+                            let free = try await other.query(BulkItem.self).orderBy { $0.views }.lock(.update, .skipLocked).all()
+                            #expect(free.map(\.views) == [1, 2])
+                        }
+                    }.value
 
                     do {
-                        try await spectro.transaction { other in
-                            _ = try await other.query(BulkItem.self).where { $0.id == locked.id }.lock(.update, .noWait).all()
-                        }
+                        try await Task.detached {
+                            try await spectro.transaction { other in
+                                _ = try await other.query(BulkItem.self).where { $0.id == locked.id }.lock(.update, .noWait).all()
+                            }
+                        }.value
                         Issue.record("NOWAIT acquired a locked row")
                     } catch let error as SpectroError {
                         #expect(error.serverError?.sqlState == "55P03")

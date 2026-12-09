@@ -119,23 +119,25 @@ extension DatabaseIntegrationTests {
             }
         }
 
-        @Test("Nested transaction throws transactionAlreadyStarted")
-        func nestedTransactionThrows() async throws {
+        @Test("A nested transaction is a savepoint: it commits with the outer one or rolls back alone")
+        func nestedTransactionJoins() async throws {
             try await withCleanTable { repo in
-                do {
-                    try await repo.transaction { tx in
-                        try await tx.transaction { _ in
-                            return ()
+                try await repo.transaction { tx in
+                    try await tx.transaction { _ = try await $0.insert(TestUser(name: "Kept", email: "k@test.com", age: 1)) }
+                    do {
+                        try await tx.transaction { inner in
+                            _ = try await inner.insert(TestUser(name: "Dropped", email: "d@test.com", age: 2))
+                            throw SpectroError.invalidSchema(reason: "deliberate failure")
+                        }
+                        Issue.record("The nested transaction should have thrown")
+                    } catch SpectroError.transactionFailed(let underlying) {
+                        guard case SpectroError.invalidSchema = underlying else {
+                            Issue.record("Unexpected error \(underlying)")
+                            return
                         }
                     }
-                    Issue.record("Nested transaction should have thrown")
-                } catch let error as SpectroError {
-                    guard case .transactionFailed(let underlying) = error,
-                          case SpectroError.transactionAlreadyStarted = underlying else {
-                        Issue.record("Expected transactionAlreadyStarted wrapped in transactionFailed, got \(error)")
-                        return
-                    }
                 }
+                #expect(try await repo.all(TestUser.self).map(\.name) == ["Kept"])
             }
         }
 

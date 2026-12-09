@@ -36,7 +36,10 @@ struct TransactionIsolationTests {
             do {
                 try await repo.transaction(isolation: .repeatableRead) { tx in
                     _ = try await tx.executeRawQuery(sql: #"SELECT "value" FROM "isolation_counters""#)
-                    try await repo.executeRawSQL(#"UPDATE "isolation_counters" SET "value" = "value" + 1"#)
+                    // Detached, so the update runs outside the transaction, on the other connection.
+                    try await Task.detached {
+                        try await repo.executeRawSQL(#"UPDATE "isolation_counters" SET "value" = "value" + 1"#)
+                    }.value
                     try await tx.executeRawSQL(#"UPDATE "isolation_counters" SET "value" = "value" + 10"#)
                 }
                 Issue.record("The transaction committed")

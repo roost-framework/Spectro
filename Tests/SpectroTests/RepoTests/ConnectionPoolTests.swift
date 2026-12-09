@@ -98,7 +98,7 @@ struct ConnectionPoolTests {
         await db.shutdown()
     }
 
-    @Test("The outer repository inside a transaction on a pool of one fails instead of hanging")
+    @Test("The outer repository inside a transaction on a pool of one joins the transaction")
     func outerRepoInsideTransaction() async throws {
         let spectro = try Spectro(configuration: DatabaseConfiguration(
             hostname: TestDatabase.hostname, port: TestDatabase.port, username: TestDatabase.username,
@@ -106,8 +106,10 @@ struct ConnectionPoolTests {
             maxConnectionsPerEventLoop: 1, numberOfThreads: 1, connectionAcquireTimeout: .milliseconds(300)
         ))
         let outer = spectro.repository()
+        try await outer.transaction { _ in try await outer.executeRawSQL("SELECT 1") }
+        // Task.detached runs outside the transaction, so it waits for the one connection.
         do {
-            try await outer.transaction { _ in try await outer.executeRawSQL("SELECT 1") }
+            try await outer.transaction { _ in try await Task.detached { try await outer.executeRawSQL("SELECT 1") }.value }
             Issue.record("Expected connectionPoolExhausted")
         } catch {
             #expect(isPoolExhausted(error), "\(error)")

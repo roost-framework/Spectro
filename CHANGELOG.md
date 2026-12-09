@@ -33,10 +33,18 @@ Fixes from a review of 3.0.0. Several change behaviour that was silently wrong; 
 - **Changed:** a changeset insert writes the default written in a property's declaration, such as `"draft"` for `@Column var status: String = "draft"`, when the changes leave it out; it was left to the database default, or failed on a NOT NULL column. Properties without a written default, or with a written `nil`, are still left to the database, and the placeholders of the generated `init()` are never written. `@Schema` generates `_fieldsWithWrittenDefaults`, a new `Schema` requirement whose default, for schemas written by hand, is empty.
 - **Changed:** like Ecto's `timestamps()`, a changeset insert sets `@Timestamp` properties named `insertedAt`, `createdAt`, and `updatedAt` to the current time, one reading for all, and a changeset update, or `update(_:id:changes:)`, that changes something sets `updatedAt`, including one that only increments an `optimisticLock` version. A value in the changes wins. These were never set. Inserting a record, `insertAll`, `upsert`, `updateAll`, and soft deletes are unchanged.
 - **Changed:** a changeset insert with no changes throws `invalidSchema` only when there are no defaults or timestamps to write either.
+- **Changed:** `@BelongsTo` without `foreignKey:` finds its key by the relationship's name plus `Id` in preloads and in `load(from:relatedType:using:)`, matching the lazy loader and Ecto; preloads used the related type's name. A key named after the related type must now be declared, as in `@BelongsTo(foreignKey: "userId") var owner: User?`.
+- A belongs-to preload whose key does not exist throws an error naming the relationship, the key, and the column; it left the relationship unloaded.
+- The lazy loaders of `@HasMany` and `@HasOne` take `foreignKey:` as a property name or a column, as preloads do; they used a property name as the column.
+- **Changed:** `sum`, `min`, and `max` return the column's type instead of `Double?`, and `avg` returns `Decimal?` for a `Decimal` column. Sums above 2^53 and decimal sums were rounded; a sum too large for its type now throws.
+- **Changed:** statements through any repository of the same `Spectro` instance inside `transaction`, including lazy relationship loads, child tasks, and `Task { }`, join the transaction, as in Ecto; they ran on another connection, outside it. Use `Task.detached` to run outside it.
+- **Changed:** a nested `transaction`, through the outer or the transaction's repository, is a savepoint: it commits with the outer transaction, or rolls back alone and throws `transactionFailed`. It opened a second transaction through the outer repository, and threw `transactionAlreadyStarted`, which is no longer thrown, through the transaction's.
+- A statement from a `Task { }` after its transaction ended throws `noActiveTransaction`.
 
 ### Added
 
 - A `LICENSE` file (MIT), `docs/UPGRADING-3.0.md`, and macro expansion tests (`SpectroMacrosTests`).
+- `min` and `max` work on any `Comparable` column, such as dates and strings, and on optional columns.
 
 ## 3.0.0 — 2026-10-22
 

@@ -18,13 +18,13 @@ public actor DatabaseConnection {
     /// this to reach zero before closing the pool, so it returns with them finished.
     private var activeOperations = 0
     private var shutdownContinuation: CheckedContinuation<Void, Never>?
-    private var sandboxSavepoints = 0
-    /// Open sandboxes, each with the tasks waiting for its connection. A key is present
-    /// while one of its tasks uses the connection for a transaction.
-    private var openSandboxes: Set<UUID> = []
-    private var sandboxWaiters: [UUID: [CheckedContinuation<Void, Never>]] = [:]
-    /// The token of the task scope holding each sandbox's connection for a transaction.
-    private var sandboxHolds: [UUID: UUID] = [:]
+    private var boundSavepoints = 0
+    /// Open sandboxes and transactions bound to tasks, each with the tasks waiting for its
+    /// connection. A key is present while one of its tasks holds the connection.
+    private var openBindings: Set<UUID> = []
+    private var bindingWaiters: [UUID: [CheckedContinuation<Void, Never>]] = [:]
+    /// The token of the task scope holding each bound connection.
+    private var bindingHolds: [UUID: UUID] = [:]
 
     public init(configuration: DatabaseConfiguration) throws {
         self.configuration = configuration
@@ -134,15 +134,15 @@ public actor DatabaseConnection {
         parameters: [PostgresData] = [],
         resultMapper: @Sendable @escaping (PostgresRow) throws -> T
     ) async throws -> [T] {
-        if let sandbox = try sandboxBinding() {
-            return try await withSandboxConnection(sandbox) { inTransaction in
+        if let binding = try binding() {
+            return try await withBoundConnection(binding) { inTransaction in
                 // Outside a transaction, a failed statement must not abort the sandbox.
-                guard inTransaction else {
-                    return try await Self.isolatedStatement(sandbox.context) {
-                        try await sandbox.context.query(sql, parameters, mapper: resultMapper)
+                guard inTransaction || !binding.isSandbox else {
+                    return try await Self.isolatedStatement(binding.context) {
+                        try await binding.context.query(sql, parameters, mapper: resultMapper)
                     }
                 }
-                return try await sandbox.context.query(sql, parameters, mapper: resultMapper)
+                return try await binding.context.query(sql, parameters, mapper: resultMapper)
             }
         }
         try beginOperation()
@@ -217,67 +217,135 @@ public actor DatabaseConnection {
     }
 
     /// Run `work` in a transaction on one pooled connection: committed when `work` returns,
-    /// rolled back when it throws. In a sandbox, it is a savepoint of the sandbox's transaction,
-    /// whose isolation level applies.
+    /// rolled back when it throws.
+    ///
+    /// Statements this pool runs from `work` and from tasks that inherit its task-local values,
+    /// such as child tasks and `Task { }`, join the transaction, like `Repo` calls inside Ecto's
+    /// `Repo.transaction`, and take turns on its connection. Statements from such a task after
+    /// the transaction has ended throw `SpectroError.noActiveTransaction`. `Task.detached`
+    /// inherits nothing and uses the pool, outside the transaction.
+    ///
+    /// Inside a transaction or a sandbox of this pool, `transaction` is a savepoint of it, whose
+    /// isolation level applies: it commits with it, or rolls back alone and throws
+    /// `SpectroError.transactionFailed`. It holds the connection until it ends, so other tasks'
+    /// statements wait for it.
     public func transaction<T: Sendable>(
         isolation: TransactionIsolation = .readCommitted,
         _ work: @escaping @Sendable (TransactionContext) async throws -> T
     ) async throws -> T {
-        if let sandbox = try sandboxBinding() {
-            return try await withSandboxConnection(sandbox) { _ in
-                try await self.sandboxSavepoint(sandbox.context, work)
-            }
+        if let binding = try binding() {
+            boundSavepoints += 1
+            let name = "spectro_nested_\(boundSavepoints)"
+            return try await withBoundConnection(binding) { _ in try await binding.context.savepoint(named: name, work) }
         }
         try beginOperation()
         defer { endOperation() }
-        let instrumentation = self.instrumentation
         return try await withConnection { connection in
-            let context = TransactionContext(connection: connection, instrumentation: instrumentation)
-            _ = try await context.run("BEGIN ISOLATION LEVEL \(isolation.sql)").get()
-            // `work` runs in the caller's task, so cancelling the caller cancels it. A cancelled
-            // caller never commits, even if `work` finished: its statements are rolled back.
-            let result: T
-            do {
-                result = try await work(context)
-                try Task.checkCancellation()
-                _ = try await context.end("COMMIT").get()
-            } catch {
-                do {
-                    _ = try await context.end("ROLLBACK").get()
-                } catch let rollbackError {
-                    // The session's transaction state is unknown: never return it to the pool,
-                    // which drops a connection that closed while leased.
-                    try? await connection.close()
-                    throw SpectroError.transactionAndRollbackFailed(original: error, rollback: rollbackError)
-                }
-                throw SpectroError.transactionFailed(underlying: error)
-            }
-            return result
+            try await self.runTransaction(on: connection, isolation: isolation, work)
         }
     }
 
-    // MARK: - Sandbox
+    private func runTransaction<T: Sendable>(
+        on connection: PostgresConnection,
+        isolation: TransactionIsolation,
+        _ work: @escaping @Sendable (TransactionContext) async throws -> T
+    ) async throws -> T {
+        let binding = Binding(
+            id: UUID(), isSandbox: false,
+            context: TransactionContext(connection: connection, instrumentation: instrumentation)
+        )
+        let context = binding.context
+        _ = try await context.run("BEGIN ISOLATION LEVEL \(isolation.sql)").get()
+        openBindings.insert(binding.id)
+        // `work` runs in the caller's task, so cancelling the caller cancels it. A cancelled
+        // caller never commits, even if `work` finished: its statements are rolled back.
+        let result: T
+        do {
+            result = try await bound(binding) { try await work(context) }
+            try Task.checkCancellation()
+            // Statements already sent precede the commit; later ones throw.
+            openBindings.remove(binding.id)
+            _ = try await context.end("COMMIT").get()
+        } catch {
+            openBindings.remove(binding.id)
+            do {
+                _ = try await context.end("ROLLBACK").get()
+            } catch let rollbackError {
+                // The session's transaction state is unknown: never return it to the pool,
+                // which drops a connection that closed while leased.
+                try? await connection.close()
+                throw SpectroError.transactionAndRollbackFailed(original: error, rollback: rollbackError)
+            }
+            throw SpectroError.transactionFailed(underlying: error)
+        }
+        return result
+    }
 
-    /// The sandbox transaction of the current task, if it belongs to this connection pool.
-    @TaskLocal private static var sandbox: SandboxBinding?
-    /// The token of the sandbox transaction the current task runs in, if any.
-    @TaskLocal private static var sandboxHold: UUID?
+    // MARK: - Task bindings
 
-    private struct SandboxBinding: Sendable {
+    /// The sandbox or transaction that each pool runs the current task's statements in.
+    @TaskLocal private static var bindings: [ObjectIdentifier: Binding] = [:]
+    /// The tokens of the holds on bound connections that the current task runs in.
+    @TaskLocal private static var holds: Set<UUID> = []
+
+    private struct Binding: Sendable {
         let id: UUID
-        let owner: ObjectIdentifier
+        /// A sandbox runs each statement outside a transaction in a savepoint, and always rolls back.
+        let isSandbox: Bool
         let context: TransactionContext
     }
 
-    /// The current task's sandbox on this pool. Throws once the sandbox has ended, for a
+    /// The current task's sandbox or transaction on this pool. Throws once it has ended, for a
     /// task such as `Task { }` that inherited it: its statements must not reach the pool.
-    private func sandboxBinding() throws -> SandboxBinding? {
-        guard let binding = Self.sandbox, binding.owner == ObjectIdentifier(self) else { return nil }
-        guard openSandboxes.contains(binding.id) else {
-            throw SpectroError.invalidQuery("A statement ran after the sandbox it inherited ended. Await tasks started in a sandbox before it returns.")
-        }
+    private func binding() throws -> Binding? {
+        guard let binding = Self.bindings[ObjectIdentifier(self)] else { return nil }
+        try checkOpen(binding)
         return binding
     }
+
+    private func checkOpen(_ binding: Binding) throws {
+        guard openBindings.contains(binding.id) else {
+            guard binding.isSandbox else { throw SpectroError.noActiveTransaction }
+            throw SpectroError.invalidQuery("A statement ran after the sandbox it inherited ended. Await tasks started in a sandbox before it returns.")
+        }
+    }
+
+    /// Run `body` with `binding` as this pool's, keeping those of other pools.
+    private func bound<T: Sendable>(_ binding: Binding, _ body: () async throws -> T) async throws -> T {
+        var bindings = Self.bindings
+        bindings[ObjectIdentifier(self)] = binding
+        return try await Self.$bindings.withValue(bindings) { try await body() }
+    }
+
+    /// Run `work` once no other task holds the bound connection. `work` learns whether it
+    /// runs inside a hold of the current task, such as a nested transaction.
+    private func withBoundConnection<T: Sendable>(
+        _ binding: Binding,
+        _ work: @Sendable (_ inTransaction: Bool) async throws -> T
+    ) async throws -> T {
+        if let hold = bindingHolds[binding.id], Self.holds.contains(hold) { return try await work(true) }
+        if bindingWaiters[binding.id] != nil {
+            await withCheckedContinuation { bindingWaiters[binding.id, default: []].append($0) }
+        } else {
+            bindingWaiters[binding.id] = []
+        }
+        // A fresh token: a task that inherits it and outlives the hold waits like the others.
+        let hold = UUID()
+        bindingHolds[binding.id] = hold
+        defer {
+            bindingHolds[binding.id] = nil
+            if let next = bindingWaiters[binding.id]?.first {
+                bindingWaiters[binding.id]?.removeFirst()
+                next.resume()
+            } else {
+                bindingWaiters[binding.id] = nil
+            }
+        }
+        try checkOpen(binding)
+        return try await Self.$holds.withValue(Self.holds.union([hold])) { try await work(false) }
+    }
+
+    // MARK: - Sandbox
 
     /// Run `body` in a transaction that is always rolled back, like Ecto's SQL sandbox.
     ///
@@ -287,8 +355,9 @@ public actor DatabaseConnection {
     /// runs in its own savepoint, so a failed one leaves the sandbox usable. `transaction`
     /// becomes a savepoint, and holds the connection until it ends, so other tasks' statements
     /// wait for it. `Task.detached` uses the pool as usual. Statements after the sandbox ends throw.
+    /// A sandbox started inside a transaction of this pool takes its own connection, as before.
     public func sandbox<T: Sendable>(_ body: @Sendable () async throws -> T) async throws -> T {
-        if try sandboxBinding() != nil { return try await body() }
+        if let binding = try binding(), binding.isSandbox { return try await body() }
         try beginOperation()
         defer { endOperation() }
         // withConnection awaits its child tasks before returning, so `body` does not escape.
@@ -301,22 +370,21 @@ public actor DatabaseConnection {
         on connection: PostgresConnection,
         _ body: @Sendable () async throws -> T
     ) async throws -> T {
-        let binding = SandboxBinding(
-            id: UUID(),
-            owner: ObjectIdentifier(self),
+        let binding = Binding(
+            id: UUID(), isSandbox: true,
             context: TransactionContext(connection: connection, instrumentation: instrumentation)
         )
-        openSandboxes.insert(binding.id)
+        openBindings.insert(binding.id)
         let result: Result<T, any Error>
         do {
             try await binding.context.execute("BEGIN")
-            result = .success(try await Self.$sandbox.withValue(binding) { try await body() })
+            result = .success(try await bound(binding) { try await body() })
         } catch {
             result = .failure(error)
         }
         // Statements already sent precede the rollback on the connection; later ones throw,
         // including those of transaction contexts that tasks outliving the body still hold.
-        openSandboxes.remove(binding.id)
+        openBindings.remove(binding.id)
         do {
             _ = try await binding.context.end("ROLLBACK").get()
         } catch {
@@ -325,59 +393,6 @@ public actor DatabaseConnection {
             if case .success = result { throw SpectroError.queryExecutionFailed(sql: "ROLLBACK", error: error) }
         }
         return try result.get()
-    }
-
-    /// Run `work` once no other task of the sandbox holds its connection for a transaction.
-    /// `work` learns whether it runs inside such a transaction.
-    private func withSandboxConnection<T: Sendable>(
-        _ sandbox: SandboxBinding,
-        _ work: @Sendable (_ inTransaction: Bool) async throws -> T
-    ) async throws -> T {
-        if let hold = Self.sandboxHold, sandboxHolds[sandbox.id] == hold { return try await work(true) }
-        if sandboxWaiters[sandbox.id] != nil {
-            await withCheckedContinuation { sandboxWaiters[sandbox.id, default: []].append($0) }
-        } else {
-            sandboxWaiters[sandbox.id] = []
-        }
-        // A fresh token: a task that inherits it and outlives the hold waits like the others.
-        let hold = UUID()
-        sandboxHolds[sandbox.id] = hold
-        defer {
-            sandboxHolds[sandbox.id] = nil
-            if let next = sandboxWaiters[sandbox.id]?.first {
-                sandboxWaiters[sandbox.id]?.removeFirst()
-                next.resume()
-            } else {
-                sandboxWaiters[sandbox.id] = nil
-            }
-        }
-        _ = try sandboxBinding()
-        return try await Self.$sandboxHold.withValue(hold) { try await work(false) }
-    }
-
-    /// A transaction inside a sandbox: a savepoint, with the errors `transaction` throws.
-    /// Its context stops working when the savepoint ends.
-    private func sandboxSavepoint<T: Sendable>(
-        _ sandbox: TransactionContext,
-        _ work: @escaping @Sendable (TransactionContext) async throws -> T
-    ) async throws -> T {
-        sandboxSavepoints += 1
-        let name = "spectro_sandbox_\(sandboxSavepoints)".quoted
-        let scope = sandbox.scope()
-        try await scope.execute("SAVEPOINT \(name)")
-        do {
-            let result = try await work(scope)
-            _ = try await scope.end("RELEASE SAVEPOINT \(name)").get()
-            return result
-        } catch {
-            scope.invalidate()
-            do {
-                try await sandbox.execute("ROLLBACK TO SAVEPOINT \(name)")
-            } catch let rollbackError {
-                throw SpectroError.transactionAndRollbackFailed(original: error, rollback: rollbackError)
-            }
-            throw SpectroError.transactionFailed(underlying: error)
-        }
     }
 
     /// Run one statement in a savepoint, so its failure does not abort the sandbox transaction.
@@ -591,6 +606,30 @@ public struct TransactionContext: Sendable {
     /// End this context without a statement.
     func invalidate() {
         lifetime.close {}
+    }
+
+    /// A nested transaction: a savepoint, with the errors `transaction` throws. The context
+    /// `work` receives stops working when the savepoint ends.
+    func savepoint<T: Sendable>(
+        named name: String,
+        _ work: (TransactionContext) async throws -> T
+    ) async throws -> T {
+        let name = name.quoted
+        let scope = scope()
+        try await scope.execute("SAVEPOINT \(name)")
+        do {
+            let result = try await work(scope)
+            _ = try await scope.end("RELEASE SAVEPOINT \(name)").get()
+            return result
+        } catch {
+            scope.invalidate()
+            do {
+                try await execute("ROLLBACK TO SAVEPOINT \(name)")
+            } catch let rollbackError {
+                throw SpectroError.transactionAndRollbackFailed(original: error, rollback: rollbackError)
+            }
+            throw SpectroError.transactionFailed(underlying: error)
+        }
     }
 
     private func send(_ sql: String, _ parameters: [PostgresData]) -> EventLoopFuture<[PostgresRow]> {

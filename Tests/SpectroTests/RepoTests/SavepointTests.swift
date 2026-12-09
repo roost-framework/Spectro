@@ -105,17 +105,22 @@ extension DatabaseIntegrationTests {
             }
         }
 
-        @Test("transaction() inside a transaction still throws transactionAlreadyStarted")
-        func nestedTransactionStillThrows() async throws {
+        @Test("transaction() inside a transaction is a savepoint that wraps its error in transactionFailed")
+        func nestedTransactionIsSavepoint() async throws {
             try await withCleanTable { repo in
                 try await repo.transaction { tx in
+                    _ = try await tx.insert(SavepointItem(name: "outer"))
                     do {
-                        try await tx.transaction { _ in () }
-                        Issue.record("Expected transactionAlreadyStarted")
-                    } catch SpectroError.transactionAlreadyStarted {
-                        // Expected: savepoint(_:) is the nesting mechanism.
+                        try await tx.transaction { inner in
+                            _ = try await inner.insert(SavepointItem(name: "inner"))
+                            throw Rejected()
+                        }
+                        Issue.record("Expected transactionFailed")
+                    } catch SpectroError.transactionFailed(let underlying) {
+                        #expect(underlying is Rejected)
                     }
                 }
+                #expect(try await names(repo) == ["outer"])
             }
         }
 

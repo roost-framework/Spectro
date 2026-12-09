@@ -83,6 +83,10 @@ public actor GenericDatabaseRepo: Repo {
     ///
     /// Under `repeatableRead` and `serializable`, PostgreSQL may abort the transaction with
     /// SQLSTATE `40001`, read from `SpectroError.serverError`; run it again.
+    ///
+    /// Inside `work`, this repository and every other one of the same connection pool join the
+    /// transaction, and a nested `transaction` is a savepoint of it. Use `Task.detached` to run
+    /// a statement outside it. See `DatabaseConnection.transaction(isolation:_:)`.
     public func transaction<T: Sendable>(
         isolation: TransactionIsolation,
         _ work: @escaping @Sendable (any Repo) async throws -> T
