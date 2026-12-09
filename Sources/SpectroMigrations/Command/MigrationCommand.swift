@@ -1,3 +1,5 @@
+// The command-line entry point needs ArgumentParser, which only the Migrations trait provides.
+#if Migrations
 import ArgumentParser
 import Foundation
 import Spectro
@@ -184,3 +186,4 @@ private struct Plan: ParsableCommand {
     @Option(name: .long, help: "Preview one full migration ID, including its timestamp and name.") var migration: String?
     @Option(name: .long, help: "SQL direction to preview: up or down.") var direction: Direction = .up
 }
+#endif

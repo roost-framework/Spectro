@@ -7,10 +7,9 @@ import Logging
 import NIOSSL
 
 public actor DatabaseConnection {
-    // nonisolated(unsafe) lets us call pools.shutdown() — which is marked
-    // @available(*, noasync) — from within the async shutdown() method without
-    // hitting the "calls wait()" diagnostic. Both are `let` constants so there
-    // is no concurrent mutation to guard against.
+    // nonisolated(unsafe): EventLoopGroupConnectionPool is not marked Sendable, but it
+    // guards its own state with a lock and per-event-loop storage, and this is a `let`, so
+    // nonisolated methods such as syncShutdown() can reach it without a data race.
     private nonisolated(unsafe) let pools: EventLoopGroupConnectionPool<PostgresConnectionSource>
     private nonisolated let eventLoopGroup: any EventLoopGroup
     private let configuration: DatabaseConfiguration
@@ -188,42 +187,30 @@ public actor DatabaseConnection {
             }
         }
         try beginOperation()
+        defer { endOperation() }
+        let connection = try await requestConnection()
+        defer { pools.releaseConnection(connection) }
 
+        let context = TransactionContext(connection: connection, instrumentation: instrumentation)
+        _ = try await context.run("BEGIN ISOLATION LEVEL \(isolation.sql)").get()
+        // `work` runs in the caller's task, so cancelling the caller cancels it. A cancelled
+        // caller never commits, even if `work` finished: its statements are rolled back.
+        let result: T
         do {
-            let instrumentation = self.instrumentation
-            let result: T = try await withCheckedThrowingContinuation { continuation in
-                let future: EventLoopFuture<T> = self.pools.withConnection { connection in
-                    let context = TransactionContext(connection: connection, instrumentation: instrumentation)
-                    return context.run("BEGIN ISOLATION LEVEL \(isolation.sql)").flatMap { _ in
-                        connection.eventLoop.makeFutureWithTask {
-                            try await work(context)
-                        }
-                        .flatMap { result in
-                            context.end("COMMIT").map { _ in result }
-                        }
-                        .flatMapError { error in
-                            context.end("ROLLBACK").flatMapErrorThrowing { rollbackError in
-                                throw SpectroError.transactionAndRollbackFailed(
-                                    original: error,
-                                    rollback: rollbackError
-                                )
-                            }.flatMapThrowing { _ in
-                                throw SpectroError.transactionFailed(underlying: error)
-                            }
-                        }
-                    }
-                }
-
-                future.whenComplete { result in
-                    continuation.resume(with: result)
-                }
-            }
-            endOperation()
-            return result
+            result = try await work(context)
+            try Task.checkCancellation()
+            _ = try await context.end("COMMIT").get()
         } catch {
-            endOperation()
-            throw error
+            do {
+                _ = try await context.end("ROLLBACK").get()
+            } catch let rollbackError {
+                // The session's transaction state is unknown: never return it to the pool.
+                try? await connection.close()
+                throw SpectroError.transactionAndRollbackFailed(original: error, rollback: rollbackError)
+            }
+            throw SpectroError.transactionFailed(underlying: error)
         }
+        return result
     }
 
     // MARK: - Sandbox
@@ -380,7 +367,8 @@ public actor DatabaseConnection {
             }
         }
 
-        syncShutdownPools()
+        // Errors are advisory: the pool is shut down when this returns. Best-effort, as below.
+        try? await shutdownPools()
         do {
             try await eventLoopGroup.shutdownGracefully()
         } catch {
@@ -388,15 +376,14 @@ public actor DatabaseConnection {
         }
     }
 
-    private nonisolated func syncShutdownPools() {
-        pools.shutdown()
+    private nonisolated func shutdownPools() async throws {
+        try await pools.shutdownAsync()
     }
 
-    // Best-effort sync teardown in deinit to prevent NIO SIGBUS when tests drop
-    // a DatabaseConnection without calling shutdown(). Both pools.shutdown() and
-    // syncShutdownGracefully() are idempotent, so double-shutdown is safe.
-    // We cannot read isShutdown here (actor-isolated), so we always call —
-    // the NIO internals guard against double-shutdown themselves.
+    /// Blocking teardown for synchronous callers, such as tests that cannot await
+    /// `shutdown()`. It blocks the calling thread, so never call it from an event loop.
+    /// Both calls are idempotent, so it is safe after `shutdown()`. It does not wait for
+    /// in-flight operations, unlike `shutdown()`.
     nonisolated public func syncShutdown() {
         pools.shutdown()
         try? eventLoopGroup.syncShutdownGracefully()
@@ -486,6 +473,25 @@ public struct DatabaseConfiguration: Sendable {
             password: password,
             database: database
         )
+    }
+}
+
+/// Printing, interpolating, or dumping a configuration redacts its password.
+extension DatabaseConfiguration: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String {
+        "DatabaseConfiguration(hostname: \(hostname), port: \(port), username: \(username), password: <redacted>, "
+            + "database: \(database), maxConnectionsPerEventLoop: \(maxConnectionsPerEventLoop), "
+            + "numberOfThreads: \(numberOfThreads), tls: \(tlsConfiguration == nil ? "disabled" : "enabled"))"
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: [
+            "hostname": hostname, "port": port, "username": username, "password": "<redacted>",
+            "database": database, "maxConnectionsPerEventLoop": maxConnectionsPerEventLoop,
+            "numberOfThreads": numberOfThreads, "tlsConfiguration": tlsConfiguration as Any,
+        ], displayStyle: .struct)
     }
 }
 

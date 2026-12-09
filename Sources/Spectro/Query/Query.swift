@@ -8,7 +8,7 @@ import SpectroCommon
 /// ```swift
 /// let users = try await repo.query(User.self)
 ///     .where { $0.name == "John" && $0.age > 18 }
-///     .orderBy(\.createdAt, .desc)
+///     .orderBy({ $0.createdAt }, .desc)
 ///     .limit(10)
 ///     .all()
 /// ```
@@ -19,9 +19,9 @@ public struct Query<T: Schema>: Sendable {
     private var whereClause: String = ""
     private var whereParameters: [PostgresData] = []
     // Bindings follow SQL clause order, independently of builder call order.
-    /// The bindings of `selectSQL`: joins, where, then order.
+    /// The bindings of `selectSQL`: joins, where, having, then order.
     internal var parameters: [PostgresData] {
-        filterParameters + orderFields.flatMap(\.parameters)
+        filterParameters + havingParameters + orderFields.flatMap(\.parameters)
     }
     /// The bindings of the source, joins, and where alone, for statements without ORDER BY.
     internal var filterParameters: [PostgresData] {
@@ -433,13 +433,25 @@ public struct Query<T: Schema>: Sendable {
         return result
     }
 
+    /// The number of rows, ignoring limit and offset; of a grouped query, the number of groups.
     public func count() async throws -> Int {
         try validateJoins()
         if distinctColumns != nil { return try await distinctRows().count() }
-        let sql = buildCountSQL()
+        var sql = buildCountSQL()
+        var parameters = filterParameters
+        if !groupByFields.isEmpty {
+            // The number of groups, as counting a grouped subquery does in Ecto.
+            var groups = self
+            groups.orderFields = []
+            groups.limitValue = nil
+            groups.offsetValue = nil
+            groups.lockClause = nil
+            sql = renumberPlaceholders(in: "SELECT COUNT(*) AS count FROM (\(groups.selectSQL(selectClause: "1"))) AS \"spectro_rows\"")
+            parameters = groups.parameters
+        }
         let results = try await executor.executeQuery(
             sql: sql,
-            parameters: filterParameters,
+            parameters: parameters,
             resultMapper: { row in
                 let randomAccess = row.makeRandomAccess()
                 guard let count = randomAccess[data: "count"].int else {
@@ -456,7 +468,7 @@ public struct Query<T: Schema>: Sendable {
     /// ```swift
     /// let page = try await repo.query(User.self)
     ///     .where { $0.isActive == true }
-    ///     .orderBy("created_at", ascending: false)
+    ///     .orderBy({ $0.createdAt }, .desc)
     ///     .page(size: 20, page: 1)
     /// // page.items, page.totalCount, page.hasNextPage …
     /// ```
@@ -484,6 +496,10 @@ public struct Query<T: Schema>: Sendable {
 
     private func aggregateExecute(function: String, column: String) async throws -> Double? {
         try validateJoins()
+        guard groupByFields.isEmpty else {
+            let name = function.lowercased()
+            throw SpectroError.invalidQuery("\(name)() of a grouped query has one value per group; use grouped\(name.capitalized)() instead")
+        }
         if distinctColumns != nil { return try await distinctRows().aggregateExecute(function: function, column: column) }
         let sql = buildAggregateSQL(function: function, column: column)
         let results = try await executor.executeQuery(
@@ -558,9 +574,8 @@ public struct Query<T: Schema>: Sendable {
     }
 
     /// The SELECT with unnumbered `?` placeholders, for embedding in another statement.
-    /// Its bindings are `parameters`. A `grouped` SELECT, a projection's, also has the
-    /// GROUP BY and HAVING clauses, whose bindings follow the where's.
-    internal func selectSQL(selectClause: String? = nil, grouped: Bool = false) -> String {
+    /// Its bindings are `parameters`, the HAVING clause's after the where's.
+    internal func selectSQL(selectClause: String? = nil) -> String {
         let selection = selectClause ?? buildSelectClause()
         let joinClause = buildJoinClause()
         let orderClause = buildOrderClause()
@@ -571,10 +586,10 @@ public struct Query<T: Schema>: Sendable {
 
         if !joinClause.isEmpty { sql += " \(joinClause)" }
         if !effectiveWhere.isEmpty { sql += " WHERE \(effectiveWhere)" }
-        if grouped && !groupByFields.isEmpty {
+        if !groupByFields.isEmpty {
             sql += " GROUP BY \(groupByFields.map { qualifiedColumn($0) }.joined(separator: ", "))"
         }
-        if grouped && !havingClause.isEmpty { sql += " HAVING \(havingClause)" }
+        if !havingClause.isEmpty { sql += " HAVING \(havingClause)" }
         if !orderClause.isEmpty { sql += " ORDER BY \(orderClause)" }
         if !limitClause.isEmpty { sql += limitClause }
         if let lockClause { sql += lockClause }
@@ -858,9 +873,8 @@ public struct TupleQuery<T: Schema, Result: Sendable>: Sendable {
             item.column == nil ? "(\(item.sql)) AS \(name.quoted)" : item.sql
         }.joined(separator: ", ")
         return QuerySource(
-            sql: baseQuery.selectSQL(selectClause: selection, grouped: true),
-            parameters: items.flatMap(\.parameters) + baseQuery.filterParameters
-                + baseQuery.havingParameters + baseQuery.orderFields.flatMap(\.parameters)
+            sql: baseQuery.selectSQL(selectClause: selection),
+            parameters: items.flatMap(\.parameters) + baseQuery.parameters
         )
     }
 
@@ -1025,13 +1039,22 @@ public struct QueryCondition: Sendable {
 
 // MARK: - QueryField Operators
 
+/// `column = NULL` matches no row, so a nil value compares with `IS [NOT] NULL` instead.
+fileprivate func equality(_ column: String, _ value: Any, negated: Bool, referencedTables: Set<JoinTableReference> = []) -> QueryCondition {
+    let data = convertToPostgresData(value)
+    guard data.value != nil else {
+        return QueryCondition(sql: "\(column) IS \(negated ? "NOT " : "")NULL", referencedTables: referencedTables)
+    }
+    return QueryCondition(sql: "\(column) \(negated ? "!=" : "=") ?", parameters: [data], referencedTables: referencedTables)
+}
+
 extension QueryField where V: Equatable {
     public static func == (lhs: QueryField<V>, rhs: V) -> QueryCondition {
-        QueryCondition(sql: "\(lhs.qualifiedName) = ?", parameters: [convertToPostgresData(rhs)])
+        equality(lhs.qualifiedName, rhs, negated: false)
     }
 
     public static func != (lhs: QueryField<V>, rhs: V) -> QueryCondition {
-        QueryCondition(sql: "\(lhs.qualifiedName) != ?", parameters: [convertToPostgresData(rhs)])
+        equality(lhs.qualifiedName, rhs, negated: true)
     }
 }
 
@@ -1361,7 +1384,7 @@ extension JoinField where V: Equatable {
     }
 
     public static func == (lhs: JoinField<V>, rhs: V) -> QueryCondition {
-        QueryCondition(sql: "\(lhs.qualifiedName) = ?", parameters: [convertToPostgresData(rhs)], referencedTables: [lhs.tableReference])
+        equality(lhs.qualifiedName, rhs, negated: false, referencedTables: [lhs.tableReference])
     }
 
     public static func != (lhs: JoinField<V>, rhs: JoinField<V>) -> QueryCondition {

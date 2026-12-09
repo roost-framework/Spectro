@@ -149,6 +149,19 @@ struct AggregateQueryTests {
         }
     }
 
+    @Test("all() and count() of a grouped query keep its groups")
+    func testGroupedAllAndCount() async throws {
+        try await withSeededTable { repo in
+            let users = try await repo.query(TestUser.self)
+                .groupBy { $0.id }
+                .having { $0.age > 26 }
+                .all()
+            #expect(Set(users.map(\.name)) == ["Alice", "Charlie"])
+            let groups = try await repo.query(TestUser.self).groupBy { $0.isActive }.count()
+            #expect(groups == 2)
+        }
+    }
+
     @Test("groupedCount returns count per group")
     func testGroupedCount() async throws {
         try await withSeededTable { repo in

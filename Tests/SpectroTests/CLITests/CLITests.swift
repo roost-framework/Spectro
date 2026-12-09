@@ -219,6 +219,8 @@ struct CLITests {
         }
         process.standardOutput = stdoutHandle
         process.standardError = stderrHandle
+        // No terminal and no answer, as in a script, whatever stdin the test runner has.
+        process.standardInput = FileHandle.nullDevice
 
         try process.run()
         defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
@@ -286,6 +288,14 @@ struct CLITests {
         let result = try await run(["database", "drop"])
         #expect(result.exitCode != 0)
         #expect(result.output.contains("Database name is required"))
+    }
+
+    @Test("database drop without a terminal or --force fails and says to pass --force")
+    func dropWithoutTerminalRequiresForce() async throws {
+        let result = try await run(["database", "drop", "spectro_cli_never_created"])
+        #expect(result.exitCode != 0, "\(result.output)")
+        #expect(result.output.contains("--force"), "\(result.output)")
+        #expect(!result.output.contains("Drop cancelled"), "\(result.output)")
     }
 
     @Test("database create without name shows usage")

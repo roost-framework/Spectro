@@ -150,5 +150,20 @@ struct SQLMigrationMarkerTests {
         guard case .sql(let down) = migrations[1].rollback else { Issue.record("Expected a rollback"); return }
         #expect(down == "DROP INDEX CONCURRENTLY b;")
     }
+
+    @Test("A SQL file whose name is not epoch_seconds_name fails with its file name instead of being skipped",
+          arguments: ["20240101120000_create_users", "1700000001", "create_users"])
+    func misnamedFile(name: String) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spectro_names_\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try "-- migrate:up\nSELECT 1;\n-- migrate:down\n".write(
+            to: directory.appendingPathComponent("\(name).sql"), atomically: true, encoding: .utf8)
+        let error = #expect(throws: MigrationPlanningError.self) {
+            try MigrationCatalog.load(sources: [.sqlDirectory(directory)])
+        }
+        #expect(error?.localizedDescription.contains("\(name).sql") == true)
+        #expect(error?.localizedDescription.contains("<unix_epoch_seconds>_<name>.sql") == true)
+    }
 }
 }

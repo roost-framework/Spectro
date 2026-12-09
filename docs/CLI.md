@@ -1,6 +1,6 @@
 # CLI reference
 
-This reference describes **Spectro 2.1.0**, including Swift migrations and the existing SQL workflow. See [installation](../README.md#installation), [Swift target setup](MIGRATIONS.md#set-up-a-target), and the [browsable DocC guides](../Documentation/README.md).
+This reference describes **Spectro 3.0.0**, including Swift migrations and the existing SQL workflow. See [installation](../README.md#installation), [Swift target setup](MIGRATIONS.md#set-up-a-target), and the [browsable DocC guides](../Documentation/README.md).
 
 ## Choose a workflow
 
@@ -20,7 +20,7 @@ The compiled executable can run from any working directory. It does not need `.s
 |---|---|
 | `spectro --version` | Print the CLI version. |
 | `spectro database create <name>` | Create a PostgreSQL database. |
-| `spectro database drop <name>` | Confirm and drop a database; `--force` skips the prompt. |
+| `spectro database drop <name>` | Confirm and drop a database; `--force` skips the prompt. Without a terminal to confirm on, it fails unless `--force` is passed. |
 | `spectro migrate init --target MyAppMigrations` | Create the Swift migration scaffold and descriptor; print the target to add to `Package.swift`. |
 | `spectro generate migration CreateUsers` | Generate a Swift declaration when configured, otherwise a timestamped SQL file. |
 | `spectro migrate plan` | Preview every registered migration without connecting to PostgreSQL. Requires a Swift target. |
@@ -46,7 +46,7 @@ Add the printed target to `Package.swift`. The command leaves that manifest unch
 
 In Swift mode, generation creates `<sourceDirectory>/Migrations/CreateUsers.swift`. Fill in its operations and add the printed `CreateUsers()` entry to the registry in `Migrations.swift`. The command does not register it automatically. Registered empty declarations fail planning. Initialization and Swift generation do not need database credentials.
 
-In SQL mode, generation creates `Sources/Migrations/<unix_timestamp>_create_users.sql` and writes a pending record to PostgreSQL. **SQL generation requires database access.** Edit both `-- migrate:up` and `-- migrate:down` sections before applying it. The `--username`, `--password`, and `--database` generation options apply only to SQL mode.
+In SQL mode, generation creates `Sources/Migrations/<unix_timestamp>_create_users.sql` and writes a pending record to PostgreSQL. **SQL generation requires database access.** Edit both `-- migrate:up` and `-- migrate:down` sections before applying it. Every `.sql` file in a migration directory must be named `<unix_epoch_seconds>_<name>.sql`; any other name, such as Ecto's `20240101120000_create_users.sql`, fails the command instead of being skipped. The `--username`, `--password`, and `--database` generation options apply only to SQL mode.
 
 ## Preview and rollback
 
@@ -65,7 +65,7 @@ spectro migrate down --step 1
 
 Here, “offline” means no PostgreSQL connection. Launching a project through SwiftPM can still resolve dependencies and compile it. Planning checks migration definitions and statement boundaries; PostgreSQL validates full SQL syntax and schema references during execution.
 
-Each migration and its tracking update share one transaction under the command's advisory lock. A failed migration rolls back its own changes; earlier successful migrations remain committed. Schema rollback does not recover deleted data unless the migration explicitly provides that recovery.
+Each migration and its tracking update share one transaction under the command's advisory lock, unless the migration opts out: a Swift migration with `static let runsInTransaction = false`, or a SQL file with `-- migrate:up transaction:false` (or `-- migrate:down transaction:false`). A failed migration in a transaction rolls back its own changes; earlier successful migrations remain committed. An opted-out migration commits each statement on its own, so a failure leaves its earlier statements applied and the migration pending; see [indexes built concurrently](MIGRATIONS.md#indexes-built-concurrently). Schema rollback does not recover deleted data unless the migration explicitly provides that recovery.
 
 ## Database configuration
 

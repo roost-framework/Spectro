@@ -145,6 +145,64 @@ struct QueryBindingTests {
         ) == true)
     }
 
+    @Test("Comparing an optional field with nil tests IS NULL without a binding")
+    func nilComparison() throws {
+        let base = Query(schema: TestUserWithBio.self, executor: Recorder())
+        let isNil = try base.where { $0.bio == nil }.statement()
+        #expect(isNil.sql.contains(#"("test_users_bio"."bio" IS NULL)"#))
+        #expect(isNil.parameters.isEmpty)
+        let notNil = try base.where { $0.bio != nil }.statement()
+        #expect(notNil.sql.contains(#"("test_users_bio"."bio" IS NOT NULL)"#))
+        #expect(notNil.parameters.isEmpty)
+        let value = try base.where { $0.bio == "x" }.statement()
+        #expect(value.sql.contains(#"("test_users_bio"."bio" = $1)"#))
+        #expect(value.parameters.map(\.string) == ["x"])
+
+        let joined = try Query(schema: TestUser.self, executor: Recorder())
+            .join(TestUserWithBio.self, on: { $0.left.id == $0.right.id && $0.right.bio == nil })
+            .statement()
+        #expect(joined.sql.contains(#""test_users_bio"."bio" IS NULL"#))
+        #expect(joined.parameters.isEmpty)
+    }
+
+    @Test("all() keeps groupBy and having, binding having after where")
+    func groupedAll() throws {
+        let statement = try Query(schema: TestUser.self, executor: Recorder())
+            .where { $0.name != "a" }
+            .groupBy { $0.id }
+            .having { $0.name != "b" }
+            .statement()
+        #expect(statement.sql.contains(#"WHERE ("test_users"."name" != $1) GROUP BY "test_users"."id" HAVING ("test_users"."name" != $2)"#))
+        #expect(statement.parameters.map(\.string) == ["a", "b"])
+    }
+
+    @Test("count() of a grouped query counts its groups; scalar aggregates refuse it")
+    func groupedCountAndAggregates() async throws {
+        let recorder = Recorder()
+        let grouped = Query(schema: TestUser.self, executor: recorder)
+            .where { $0.name != "a" }
+            .groupBy { $0.isActive }
+            .having { $0.name != "b" }
+            .limit(5)
+        _ = try await grouped.count()
+        #expect(await recorder.statements.first == #"SELECT COUNT(*) AS count FROM (SELECT 1 FROM "test_users" WHERE ("test_users"."name" != $1) GROUP BY "test_users"."is_active" HAVING ("test_users"."name" != $2)) AS "spectro_rows""#)
+        #expect(await recorder.bindings.first == ["a", "b"])
+        await #expect(throws: SpectroError.self) { try await grouped.sum { $0.age } }
+        await #expect(throws: SpectroError.self) { try await grouped.avg { $0.age } }
+        await #expect(throws: SpectroError.self) { try await grouped.min { $0.age } }
+        await #expect(throws: SpectroError.self) { try await grouped.max { $0.age } }
+        #expect(await recorder.statements.count == 1)
+    }
+
+    @Test("Preloading through an executor that cannot load relations throws")
+    func preloadUnsupportedExecutor() async throws {
+        let recorder = Recorder()
+        await #expect(throws: SpectroError.self) {
+            try await Query(schema: RelUser.self, executor: recorder).preload(\.$posts).all()
+        }
+        #expect(await recorder.statements.isEmpty)
+    }
+
     @Test("Aggregates and selected fields exclude soft-deleted rows unless withDeleted")
     func softDeleteAggregatesAndSelect() async throws {
         let recorder = Recorder()
@@ -180,4 +238,29 @@ struct QueryBindingTests {
         #expect(await recorder.statements.allSatisfy { !$0.contains("?") })
         #expect(base.parameters.map(\.string) == ["Alice"])
     }
+}
+
+extension DatabaseIntegrationTests {
+@Suite("Nil comparisons")
+struct NilComparisonTests {
+    @Test("== nil and != nil match NULL and non-NULL rows")
+    func nilRoundTrip() async throws {
+        let repo = try await TestDatabase.sharedRepo()
+        try await repo.executeRawSQL("""
+            CREATE TABLE IF NOT EXISTS "test_users_bio" (
+                "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(), "name" TEXT NOT NULL, "email" TEXT NOT NULL, "bio" TEXT
+            )
+        """)
+        try await repo.executeRawSQL(#"TRUNCATE "test_users_bio""#)
+        _ = try await repo.insert(TestUserWithBio(name: "NoBio", email: "a@test.com"))
+        _ = try await repo.insert(TestUserWithBio(name: "Bio", email: "b@test.com", bio: "hello"))
+
+        let none = try await repo.query(TestUserWithBio.self).where { $0.bio == nil }.all()
+        #expect(none.map(\.name) == ["NoBio"])
+        let some = try await repo.query(TestUserWithBio.self).where { $0.bio != nil }.all()
+        #expect(some.map(\.name) == ["Bio"])
+        let match = try await repo.query(TestUserWithBio.self).where { $0.bio == "hello" }.all()
+        #expect(match.map(\.name) == ["Bio"])
+    }
+}
 }

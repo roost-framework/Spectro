@@ -103,16 +103,19 @@ public struct PreloadQuery<T: Schema>: Sendable {
     // MARK: - Execution
 
     public func all() async throws -> [T] {
-        let entities = try await baseQuery.all()
-        guard !entities.isEmpty, !preloaders.isEmpty else { return entities }
+        guard !preloaders.isEmpty else { return try await baseQuery.all() }
         let repo: any Repo
         if let connection = baseQuery.executor as? DatabaseConnection {
             repo = GenericDatabaseRepo(connection: connection)
         } else if let context = baseQuery.executor as? TransactionContext {
             repo = TransactionRepo(context: context)
         } else {
-            return entities
+            throw SpectroError.invalidQuery(
+                "Preloading needs a query from a repository or a transaction; \(type(of: baseQuery.executor)) cannot load relations"
+            )
         }
+        let entities = try await baseQuery.all()
+        guard !entities.isEmpty else { return entities }
         var result = entities
         for preloader in preloaders {
             result = try await preloader(result, repo)

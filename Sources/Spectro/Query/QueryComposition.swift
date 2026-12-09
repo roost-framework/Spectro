@@ -48,6 +48,10 @@ extension Query {
         rows.limitValue = nil
         rows.offsetValue = nil
         rows.lockClause = nil
+        // The outer query groups the distinct rows.
+        rows.groupByFields = []
+        rows.havingClause = ""
+        rows.havingParameters = []
         if distinctColumns?.isEmpty == true { rows.orderFields = [] }
         var outer = Query(schema: T.self, executor: executor)
         outer.source = QuerySource(sql: rows.selectSQL(), parameters: rows.parameters)

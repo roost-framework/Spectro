@@ -139,6 +139,49 @@ extension DatabaseIntegrationTests {
             }
         }
 
+        /// Cancel the task running a transaction once `work` has inserted a row, then check the
+        /// insert was rolled back and that the single pooled connection still serves queries.
+        private func expectCancellationRollsBack(
+            _ work: @escaping @Sendable (any Repo) async throws -> Void
+        ) async throws {
+            try await withCleanTable { _ in
+                let spectro = try Spectro(configuration: DatabaseConfiguration(
+                    hostname: TestDatabase.hostname, port: TestDatabase.port, username: TestDatabase.username,
+                    password: TestDatabase.password, database: TestDatabase.database,
+                    maxConnectionsPerEventLoop: 1, numberOfThreads: 1
+                ))
+                let repo = spectro.repository()
+                let (inserted, signal) = AsyncStream.makeStream(of: Void.self)
+                let task = Task {
+                    try await repo.transaction { tx in
+                        _ = try await tx.insert(TestUser(name: "Cancelled", email: "c@test.com", age: 1))
+                        signal.yield()
+                        try await work(tx)
+                    }
+                }
+                for await _ in inserted { break }
+                task.cancel()
+                await #expect(throws: (any Error).self) { try await task.value }
+                let all = try await repo.all(TestUser.self)
+                #expect(all.isEmpty, "A cancelled transaction must roll back")
+                await spectro.shutdown()
+            }
+        }
+
+        @Test("Cancelling the caller interrupts work and rolls back")
+        func cancellationInterruptsWork() async throws {
+            try await expectCancellationRollsBack { _ in
+                try await Task.sleep(for: .seconds(3))
+            }
+        }
+
+        @Test("Cancelling the caller during a statement rolls back instead of committing")
+        func cancellationDuringStatement() async throws {
+            try await expectCancellationRollsBack { tx in
+                try await tx.executeRawSQL("SELECT pg_sleep(0.5)")
+            }
+        }
+
         @Test("Transaction return value is propagated")
         func returnValuePropagated() async throws {
             try await withCleanTable { repo in

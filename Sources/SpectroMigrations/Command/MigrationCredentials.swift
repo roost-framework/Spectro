@@ -1,3 +1,5 @@
+// The command-line entry point needs ArgumentParser, which only the Migrations trait provides.
+#if Migrations
 import ArgumentParser
 import Foundation
 import Spectro
@@ -32,4 +34,5 @@ internal struct MigrationCredentials: ParsableArguments {
             tlsConfiguration: base.tlsConfiguration)
     }
 }
+#endif
 

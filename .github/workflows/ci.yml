@@ -87,6 +87,10 @@ jobs:
       - name: Build the spectro command without Noora
         run: swift build --product spectro --traits CLI
 
+      # As a consumer depending on Spectro with `traits: []` builds it: no ArgumentParser, no Noora.
+      - name: Build a consumer that depends on Spectro with traits disabled
+        run: swift build --package-path Tests/Fixtures/TraitsOffConsumer
+
   test:
     name: Test
     runs-on: ubuntu-latest

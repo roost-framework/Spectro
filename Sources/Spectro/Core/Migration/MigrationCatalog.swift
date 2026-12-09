@@ -35,11 +35,18 @@ public enum MigrationCatalog {
         }
         return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "sql" }
-            .compactMap { url in
+            .map { url in
                 let version = url.deletingPathExtension().lastPathComponent
                 let parts = version.split(separator: "_", maxSplits: 1)
                 guard parts.count == 2, let timestamp = Double(parts[0]), timestamp > 0,
-                      timestamp < Date().timeIntervalSince1970 + 100 * 365 * 24 * 60 * 60 else { return nil }
+                      timestamp < Date().timeIntervalSince1970 + 100 * 365 * 24 * 60 * 60 else {
+                    // Failing beats skipping: a skipped file is a migration that silently never runs.
+                    throw MigrationPlanningError(reason: """
+                        SQL migration file \(url.lastPathComponent) in \(directory.path) is not named \
+                        <unix_epoch_seconds>_<name>.sql, for example 1791129600_create_users.sql. \
+                        Rename it, or move files that are not migrations out of the directory.
+                        """)
+                }
                 return MigrationFile(version: version, name: String(parts[1]), filePath: url)
             }
             .sorted { $0.version < $1.version }

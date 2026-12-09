@@ -1,6 +1,6 @@
 # Swift migrations
 
-Spectro **2.1.0** adds the optional **SpectroMigrations** product. Existing SpectroKit applications and SQL migration directories retain their API and workflow. The same material is available as linked guides and API reference in the [DocC website](../Documentation/README.md).
+This guide describes **Spectro 3.0.0**. The optional **SpectroMigrations** product, added in 2.1.0, compiles migrations into an executable. Existing SpectroKit applications and SQL migration directories retain their API and workflow. The same material is available as linked guides and API reference in the [DocC website](../Documentation/README.md).
 
 Your application owns a compiled migration executable. The installed spectro CLI scaffolds files and launches that executable through SwiftPM during development. Production runs the built executable directly. Keep the app and migration target in the same package and commit Package.resolved so they use the same dependency versions.
 
@@ -17,16 +17,18 @@ For every command and option, see the [CLI reference](CLI.md).
 
 ## Set up a target
 
-For the 2.1.0 release, add the package dependency and install the matching CLI:
+For the 3.0.0 release, add the package dependency and install the matching CLI:
 
 ~~~swift
-.package(url: "https://github.com/roost-framework/Spectro.git", from: "2.1.0")
+.package(url: "https://github.com/roost-framework/Spectro.git", from: "3.0.0")
 ~~~
 
 ~~~sh
-mint install roost-framework/Spectro@2.1.0
+mint install roost-framework/Spectro@3.0.0
 spectro --version
 ~~~
+
+`MigrationCommand`, the executable's entry point, needs the `Migrations` package trait, which is on by default. A package that depends on Spectro with `traits: []` still gets the migration declarations and `MigrationRegistry`, but not `MigrationCommand` or its ArgumentParser dependency; list `"Migrations"` in `traits:` to keep it.
 
 For development against a local checkout, a consumer package can use a local dependency:
 
@@ -336,7 +338,7 @@ let migrations = MigrationRegistry {
 
 Bundle.module exists only for a target with resources. Missing directories fail planning. Resource lookup is independent of the working directory.
 
-SQL and Swift use the same schema_migrations ledger, full migration ID, lexical ordering, advisory lock and transaction engine. Keep old SQL filenames, contents and IDs. Do not translate an applied SQL file into a new Swift ID: that would describe another migration. Duplicate full IDs across either source fail before execution. Legacy SQL files with an empty down section retain their existing no-op behavior.
+SQL and Swift use the same schema_migrations ledger, full migration ID, lexical ordering, advisory lock and transaction engine. Keep old SQL filenames, contents and IDs. Do not translate an applied SQL file into a new Swift ID: that would describe another migration. Duplicate full IDs across either source fail before execution. Every `.sql` file in the directory must be named `<unix_epoch_seconds>_<name>.sql`; another name, such as Ecto's `20240101120000_create_users.sql`, fails planning and names the file instead of being skipped. Legacy SQL files with an empty down section retain their existing no-op behavior.
 
 The generator assigns an epoch_seconds_lower_snake_case ID once. Keep it unchanged, and retain every applied migration in later artifacts. Different names with the same timestamp remain distinct IDs and sort lexically. Use historical names and types directly; do not derive a migration from current application models. Bodies must be deterministic and are captured once when the registry is assembled.
 
@@ -360,7 +362,7 @@ Run the binary in a dedicated deployment step with database environment supplied
 
 This needs no Swift compiler, SwiftPM, Mint or source checkout. A failed migration step must fail the deployment. The entry point handles SIGINT/SIGTERM, including as Linux PID 1; process termination closes database sockets so PostgreSQL can roll back and release the session lock. The installed CLI forwards termination to its child process group and retains the child's exit status.
 
-Use a direct PostgreSQL connection or session pooling. Migration execution reserves one connection and holds the existing advisory lock for the command; each migration and its tracking update share a transaction. A later migration failing does not undo earlier committed migrations. The default lock wait is 30 seconds. A network partition still depends on PostgreSQL/TCP disconnect detection.
+Use a direct PostgreSQL connection or session pooling. Migration execution reserves one connection and holds the existing advisory lock for the command; each migration and its tracking update share a transaction, unless the migration opts out as described in [indexes built concurrently](#indexes-built-concurrently). A later migration failing does not undo earlier committed migrations. The default lock wait is 30 seconds. A network partition still depends on PostgreSQL/TCP disconnect detection.
 
 ## Verify the distribution contract
 
@@ -370,7 +372,7 @@ From this repository, with Python 3, psql and a local PostgreSQL role permitted 
 python3 scripts/migrations_acceptance.py --artifact-dir /tmp/spectro-migrations-artifact
 ~~~
 
-The harness builds a separate Swift 6.0 consumer in release mode, copies its executables/resources out of the build directory, disables compiler lookup, and exercises SQL adoption, rollback, concurrency, missing history and interruption. It always uses fresh databases and removes them afterward. --build-root selects an external build cache; --skip-build reuses that cache.
+The harness builds a separate consumer package in release mode, copies its executables/resources out of the build directory, disables compiler lookup, and exercises SQL adoption, rollback, concurrency, missing history and interruption. It always uses fresh databases and removes them afterward. --build-root selects an external build cache; --skip-build reuses that cache.
 
 On Linux, validate the same artifact in a container containing runtime libraries only:
 
@@ -384,13 +386,13 @@ python3 scripts/migrations_acceptance.py --skip-build \
 
 Build with the Swift version used by Dockerfile.runtime. The fixture includes additional executables solely to exercise missing and duplicate history and termination. Normal applications need one migration executable.
 
-The [IssueTracker example](../Examples/IssueTracker/README.md) adds a compiled Swift migration to its existing SQL history and verifies data over HTTP after rollback/reapply and restart. Its Peregrine toolchain requirements are separate from Spectro's Swift 6.0 floor.
+The [IssueTracker example](../Examples/IssueTracker/README.md) adds a compiled Swift migration to its existing SQL history and verifies data over HTTP after rollback/reapply and restart. Its Peregrine toolchain requirements are separate from Spectro's Swift 6.1 floor.
 
 ## Troubleshooting
 
 | Symptom | What to check |
 |---|---|
-| `migrate init` or `plan` is unknown | Install the 2.1 CLI and check `spectro --version`, or build it from a local checkout. The 2.0 CLI does not include these commands. |
+| `migrate init` or `plan` is unknown | Install a 2.1.0 or later CLI, such as 3.0.0, and check `spectro --version`, or build it from a local checkout. The 2.0 CLI does not include these commands. |
 | `No Swift migrations configured in this package` | Run `init` in the application package and keep `.spectro.json` beside its `Package.swift`. Discovery stops at the nearest package boundary. |
 | SwiftPM cannot find the migration product | Add the executable target printed by `init` to `Package.swift`; match its product name to `.spectro.json`. |
 | A generated declaration is absent from `plan` | Add its instance to `MigrationRegistry` in `Migrations.swift`. Source files are not registered automatically. |

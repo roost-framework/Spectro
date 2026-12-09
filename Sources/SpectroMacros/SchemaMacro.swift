@@ -26,15 +26,17 @@ private struct PropertyInfo {
 
 private let columnAttributeNames: Set<String> = ["ID", "Column", "Timestamp", "SoftDelete", "ForeignKey"]
 
-private func toSnakeCase(_ input: String) -> String {
-    var result = ""
-    for (i, char) in input.enumerated() {
-        if char.isUppercase && i > 0 {
-            result += "_"
+/// The access modifier, with a trailing space, that generated members need so a `public` or
+/// `package` type satisfies its protocol requirements; empty for any other type.
+private func accessPrefix(of decl: some DeclGroupSyntax) -> String {
+    for modifier in decl.modifiers {
+        switch modifier.name.tokenKind {
+        case .keyword(.public), .keyword(.open): return "public "
+        case .keyword(.package): return "package "
+        default: continue
         }
-        result += char.lowercased()
     }
-    return result
+    return ""
 }
 
 private func classifyWrapper(_ attrNames: [String]) -> WrapperKind? {
@@ -262,16 +264,17 @@ extension SchemaMacro: MemberMacro {
         }
 
         let existing = detectExisting(in: structDecl)
+        let access = accessPrefix(of: structDecl)
         var decls: [DeclSyntax] = []
 
         // --- static let tableName ---
         if !existing.hasTableName {
-            decls.append("static let tableName = \"\(raw: tableName)\"")
+            decls.append("\(raw: access)static let tableName = \"\(raw: tableName)\"")
         }
 
         if !existing.hasSoftDeleteColumn,
            let softDelete = properties.first(where: { $0.wrapper == .softDelete }) {
-            decls.append("nonisolated static var softDeleteColumn: String? { \"\(raw: softDelete.name.snakeCase())\" }")
+            decls.append("\(raw: access)nonisolated static var softDeleteColumn: String? { \"\(raw: softDelete.name.snakeCase())\" }")
         }
 
         // --- init() ---
@@ -288,11 +291,11 @@ extension SchemaMacro: MemberMacro {
                 }
                 return "self.\(prop.name) = \(defaultValueExpression(for: prop))"
             }
-            let body = assignments.joined(separator: "\n        ")
+            let body = assignments.joined(separator: "\n    ")
             let initDecl: DeclSyntax = """
-            init() {
-                    \(raw: body)
-                }
+            \(raw: access)init() {
+                \(raw: body)
+            }
             """
             decls.append(initDecl)
         }
@@ -335,11 +338,11 @@ extension SchemaMacro: MemberMacro {
             }
 
             let paramStr = params.joined(separator: ", ")
-            let body = assignments.joined(separator: "\n        ")
+            let body = assignments.joined(separator: "\n    ")
             let convInit: DeclSyntax = """
-            init(\(raw: paramStr)) {
-                    \(raw: body)
-                }
+            \(raw: access)init(\(raw: paramStr)) {
+                \(raw: body)
+            }
             """
             decls.append(convInit)
         }
@@ -355,11 +358,11 @@ extension SchemaMacro: MemberMacro {
                 entries.append("\\\(typeName).$\(prop.name): \"\(prop.name)\"")
             }
         }
-        let entriesStr = entries.joined(separator: ",\n            ")
+        let entriesStr = entries.joined(separator: ",\n    ")
         let keyPathDecl: DeclSyntax = """
-        nonisolated(unsafe) static let _keyPathToColumn: [AnyKeyPath: String] = [
-                \(raw: entriesStr)
-            ]
+        \(raw: access)nonisolated(unsafe) static let _keyPathToColumn: [AnyKeyPath: String] = [
+            \(raw: entriesStr)
+        ]
         """
         decls.append(keyPathDecl)
 
@@ -381,6 +384,7 @@ extension SchemaMacro: ExtensionMacro {
 
         let typeName = structDecl.name.text
         let allProps = collectProperties(from: structDecl)
+        let access = accessPrefix(of: structDecl)
         var extensions: [ExtensionDeclSyntax] = []
 
         // --- Schema + SchemaBuilder extension ---
@@ -408,7 +412,8 @@ extension SchemaMacro: ExtensionMacro {
         let idProp = allProps.first(where: { $0.wrapper == .id })
 
         if let idProp = idProp {
-            let conventionFK = toSnakeCase(typeName) + "_id"
+            // The runtime's convention (PreloadQuery): the camelCased type name plus "Id", snake_cased.
+            let conventionFK = (typeName.prefix(1).lowercased() + typeName.dropFirst() + "Id").snakeCase()
             let idType = idProp.typeName
 
             for prop in allProps {
@@ -439,7 +444,7 @@ extension SchemaMacro: ExtensionMacro {
             }
         }
 
-        let body = assignments.joined(separator: "\n            ")
+        let body = assignments.joined(separator: "\n        ")
         // The full name of a nested type, and only the conformances it lacks, which the
         // compiler passes: declaring one again would be redundant.
         let extendedType = type.trimmedDescription
@@ -451,7 +456,7 @@ extension SchemaMacro: ExtensionMacro {
 
         let schemaExt: DeclSyntax = """
         extension \(raw: extendedType)\(raw: conformances("Schema", "SchemaBuilder")) {
-            public static func build(from values: [String: Any]) -> Self {
+            \(raw: access)static func build(from values: [String: Any]) -> Self {
                 var instance = Self()
                 \(raw: body)
                 return instance
@@ -469,7 +474,7 @@ extension SchemaMacro: ExtensionMacro {
         if embedded || extractEncodableFlag(from: node) {
             let encodableExt = generateEncodableExtension(
                 header: extendedType + conformances(embedded ? "JSONBValue" : "Encodable"),
-                properties: allProps, decodable: embedded)
+                properties: allProps, access: access, decodable: embedded)
             if let extDecl = encodableExt.as(ExtensionDeclSyntax.self) {
                 extensions.append(extDecl)
             }
@@ -484,19 +489,12 @@ extension SchemaMacro: ExtensionMacro {
 /// `header` names the extended type and its conformances. With `decodable`, for an embedded
 /// schema, keys are column names, `nil` is encoded as null, values decode as they encode, a
 /// missing key keeps the property's default, and `cast(_:)` accepts only the type itself.
-private func generateEncodableExtension(header: String, properties: [PropertyInfo], decodable: Bool = false) -> DeclSyntax {
+private func generateEncodableExtension(header: String, properties: [PropertyInfo], access: String, decodable: Bool = false) -> DeclSyntax {
     // Build CodingKeys cases
     var codingKeyCases: [String] = []
     for prop in properties {
-        let jsonKey: String
-        if let override = prop.columnName {
-            jsonKey = override
-        } else if prop.wrapper == .softDelete || decodable {
-            // Match the registry's database column, including acronym suffixes.
-            jsonKey = prop.name.snakeCase()
-        } else {
-            jsonKey = toSnakeCase(prop.name)
-        }
+        // The registry's database column, so compile-time and run-time names agree.
+        let jsonKey = prop.columnName ?? prop.name.snakeCase()
 
         if jsonKey == prop.name {
             codingKeyCases.append("case \(prop.name)")
@@ -530,8 +528,8 @@ private func generateEncodableExtension(header: String, properties: [PropertyInf
         }
     }
 
-    let codingKeysBody = codingKeyCases.joined(separator: "\n            ")
-    let encodeBody = encodeStatements.joined(separator: "\n            ")
+    let codingKeysBody = codingKeyCases.joined(separator: "\n        ")
+    let encodeBody = encodeStatements.joined(separator: "\n        ")
     var decodeInit = ""
     if decodable {
         let decodeBody = properties
@@ -541,18 +539,18 @@ private func generateEncodableExtension(header: String, properties: [PropertyInf
                     ? "if container.contains(.\(prop.name)) { self.\(prop.name) = try container.decodeIfPresent(\(prop.typeName).self, forKey: .\(prop.name)) }"
                     : "if let __v = try container.decodeIfPresent(\(prop.typeName).self, forKey: .\(prop.name)) { self.\(prop.name) = __v }"
             }
-            .joined(separator: "\n            ")
+            .joined(separator: "\n        ")
         decodeInit = """
 
 
-            public init(from decoder: Decoder) throws {
+            \(access)init(from decoder: Decoder) throws {
                 self.init()
                 let container = try decoder.container(keyedBy: CodingKeys.self)
                 \(decodeBody)
             }
 
             /// Changesets cast params into an embedded schema with `castEmbed`.
-            public static func cast(_ value: any Sendable) -> Self? { value as? Self }
+            \(access)static func cast(_ value: any Sendable) -> Self? { value as? Self }
         """
     }
 
@@ -562,7 +560,7 @@ private func generateEncodableExtension(header: String, properties: [PropertyInf
             \(raw: codingKeysBody)
         }
 
-        public func encode(to encoder: Encoder) throws {
+        \(raw: access)func encode(to encoder: Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
             \(raw: encodeBody)
         }\(raw: decodeInit)

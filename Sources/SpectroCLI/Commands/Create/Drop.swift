@@ -1,4 +1,5 @@
 import ArgumentParser
+import Foundation
 import NIOCore
 #if RichTerminal
 @preconcurrency import Noora
@@ -52,6 +53,20 @@ struct Drop: AsyncParsableCommand {
         }
 
         if !force {
+            // Without a terminal no answer can be read: Noora would crash and the plain
+            // prompt would read EOF as "no" and exit 0, so a script could not tell nothing was dropped.
+            #if RichTerminal
+            let interactive = Terminal.isInteractive()
+            #else
+            let interactive = isatty(STDIN_FILENO) != 0
+            #endif
+            guard interactive else {
+                SpectroUI.noora.error(.alert(
+                    "Cannot confirm dropping \(.primary(dbName)) without a terminal.",
+                    takeaways: ["Pass \(.command("--force")) to drop it without confirmation"]
+                ))
+                throw ExitCode.validationFailure
+            }
             let confirmed = SpectroUI.noora.yesOrNoChoicePrompt(
                 title: "Database",
                 question: "Drop database \(.danger(dbName))? This cannot be undone.",

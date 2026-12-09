@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+Fixes from a review of 3.0.0. Several change behaviour that was silently wrong; check the ones marked **Changed** before upgrading.
+
+### Fixed
+
+- `==` and `!=` with `nil` on an optional field compare with `IS NULL` and `IS NOT NULL`, as Ecto's `is_nil`; they bound NULL and matched no row.
+- **Changed:** `all()` and composed queries keep `groupBy` and `having`, which were ignored outside grouped aggregates. `count()` of a grouped query counts its groups; `sum`, `avg`, `min`, and `max` of one throw `invalidQuery`.
+- **Changed:** `PreloadQuery.all()` throws `invalidQuery` for an executor that is not a repository's or a transaction's; it returned records without their relations.
+- `@Schema` and `@EmbeddedSchema` work on `public` and `package` structs: generated members take the struct's access level. Before, a public schema did not compile.
+- **Changed:** the macro derives JSON keys and convention foreign keys with the runtime's snake case, so `userID` is `user_id`, not `user_i_d`. Only names with consecutive capitals change: `URLString` becomes `urlstring`, and `HTTPLog`'s foreign key becomes `h_ttplog_id`.
+- **Changed:** cancelling the task that runs `transaction` rolls the transaction back and throws `transactionFailed` wrapping `CancellationError`; the closure kept running and committed. A failed ROLLBACK closes the connection instead of returning it to the pool.
+- The query logger records the redacted error description and its SQLSTATE under `sqlstate`, not the debug form, which could include the query and its bound values.
+- Printing, interpolating, or dumping a `DatabaseConfiguration` hides its password.
+- `shutdown()` no longer blocks a thread while closing the pool. Requires async-kit 1.20.0.
+- `SpectroMigrations` builds when Spectro is a dependency with `traits: []`; `MigrationCommand` exists only with the `Migrations` trait.
+- **Changed:** a `.sql` file in a migration directory not named `<unix_epoch_seconds>_<name>.sql` fails with an error naming the file, instead of being silently skipped.
+- **Changed:** `spectro database drop` without a terminal and without `--force` exits non-zero and says to pass `--force`; it printed "Drop cancelled" and exited 0, or crashed in the rich-terminal build.
+- `Tests/setup_test_db.sh` creates the database when `~/.psqlrc` turns `\timing` on.
+
+### Added
+
+- A `LICENSE` file (MIT), `docs/UPGRADING-3.0.md`, and macro expansion tests (`SpectroMacrosTests`).
+
 ## 3.0.0 — 2026-10-22
 
 Spectro 3.0 closes most of the gap with Ecto for PostgreSQL. Upgrading from 2.x: give `@Column` properties a `DatabaseValue` type; properties of other types were silently neither stored nor decoded. Add `staleRecord` to exhaustive switches over `SpectroError`, `custom` to those over `FieldType`, and the new column types to those over `MigrationColumnType`. Call `SchemaMapper.extractData` with `try`. A non-NULL value a field cannot decode, such as an unknown enum label, now throws `SpectroError.resultDecodingFailed` instead of leaving the field's default.

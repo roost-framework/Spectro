@@ -1,3 +1,4 @@
+#if Migrations
 import Foundation
 import Testing
 import Spectro
@@ -71,4 +72,5 @@ struct CommandTests {
         #expect(config.tlsConfiguration != nil)
     }
 }
+#endif
 

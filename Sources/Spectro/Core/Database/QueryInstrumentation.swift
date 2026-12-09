@@ -66,10 +66,25 @@ struct QueryInstrumentation: Sendable {
             ]
             if let queued = event.queueTime { metadata["queue_ms"] = "\(Self.milliseconds(queued))" }
             if event.inTransaction { metadata["transaction"] = "true" }
-            if let error = event.error { metadata["error"] = "\(String(reflecting: error))" }
+            if let error = event.error {
+                // PSQLError's plain description is redacted; its reflecting form carries the
+                // server's detail, such as `Key (email)=(someone@example.com)`, and the query.
+                metadata["error"] = "\(String(describing: error))"
+                if let sqlState = Self.sqlState(error) { metadata["sqlstate"] = "\(sqlState)" }
+            }
             logger.debug("\(event.error == nil ? "QUERY OK" : "QUERY ERROR") \(event.sql)", metadata: metadata)
         }
         observer?(event)
+    }
+
+    /// The SQLSTATE of a server error. The future-based query API PostgresKit uses turns
+    /// server errors into the legacy `PostgresError.server`; others stay `PSQLError`.
+    private static func sqlState(_ error: any Error) -> String? {
+        switch error {
+        case let error as PSQLError: return error.serverInfo?[.sqlState]
+        case PostgresError.server(let response): return response.fields[.sqlState]
+        default: return nil
+        }
     }
 
     private static func milliseconds(_ duration: Duration) -> String {

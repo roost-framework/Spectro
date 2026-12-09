@@ -14,8 +14,9 @@ export PGPASSWORD="$DB_PASSWORD"
 
 echo "Creating test database '$TEST_DB_NAME' on $DB_HOST:$DB_PORT as $DB_USER..."
 
-psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -tc \
-  "SELECT 1 FROM pg_database WHERE datname = '$TEST_DB_NAME'" | grep -q 1 \
+# -X skips ~/.psqlrc: with \timing there, the "Time: 1 ms" line would pass for a match.
+psql -X -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -tAc \
+  "SELECT 1 FROM pg_database WHERE datname = '$TEST_DB_NAME'" | grep -qx 1 \
   || psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -c "CREATE DATABASE \"$TEST_DB_NAME\""
 
 echo "Done. Run tests with: swift test"

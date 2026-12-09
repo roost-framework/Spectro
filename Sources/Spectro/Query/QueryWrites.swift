@@ -137,9 +137,13 @@ extension Query {
         let key = qualifiedColumn(primaryKey)
         var rows = self
         rows.lockClause = nil
+        // Writes ignore grouping, as documented on updateAll.
+        rows.groupByFields = []
+        rows.havingClause = ""
+        rows.havingParameters = []
         // The key set needs no plain DISTINCT, which would require the ordering in the select list.
         if rows.distinctColumns?.isEmpty == true { rows.distinctColumns = nil }
-        return (" WHERE \(key) IN (\(rows.selectSQL(selectClause: key)))", parameters)
+        return (" WHERE \(key) IN (\(rows.selectSQL(selectClause: key)))", rows.parameters)
     }
 
     private func countAffected(_ statement: String, _ parameters: [PostgresData]) async throws -> Int {
