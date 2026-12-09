@@ -58,20 +58,33 @@ jobs:
           xcrun --show-sdk-version
           python3 scripts/acceptance.py
 
-      - name: Build and check DocC documentation
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-        run: |
-          python3 scripts/build_docs.py \
-            --scratch-path "$RUNNER_TEMP/spectro-docs-build" \
-            --output "$RUNNER_TEMP/Spectro.doccarchive"
-
       - name: Stop PostgreSQL
         if: always()
         run: |
           if [ -f "$RUNNER_TEMP/spectro-pg/postmaster.pid" ]; then
             "$(brew --prefix postgresql@16)/bin/pg_ctl" -D "$RUNNER_TEMP/spectro-pg" -m fast -w stop
           fi
+
+  # Its own job, on the toolchain the Website workflow releases the documentation with: the
+  # newest Xcode's. The package's macro tests make SwiftPM build every test module for the host
+  # as well, and Swift 6.3.3 on macOS then fails to find the SpectroCLI module for them.
+  docs:
+    name: Documentation (macOS)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest installed Xcode
+        run: echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)/Contents/Developer" >> "$GITHUB_ENV"
+
+      - name: Require a Swift 6.3 or newer DocC toolchain
+        run: swift --version | grep -Eq "Swift version 6\.[3-9]"
+
+      - name: Build and check DocC documentation
+        run: |
+          python3 scripts/build_docs.py \
+            --scratch-path "$RUNNER_TEMP/spectro-docs-build" \
+            --output "$RUNNER_TEMP/Spectro.doccarchive"
 
   build-linux:
     name: Build (Linux)
@@ -124,7 +137,9 @@ jobs:
 
   migrations-deployment:
     name: Migration deployment without a compiler (Linux)
-    runs-on: ubuntu-latest
+    # Pinned: this job installs Swift with Swiftly on the runner itself, and Swiftly 1.1.0
+    # rejects the Ubuntu 26.04 image that ubuntu-latest became ("Unsupported Linux platform").
+    runs-on: ubuntu-24.04
     env:
       DB_HOST: "127.0.0.1"
       DB_PORT: "55432"
