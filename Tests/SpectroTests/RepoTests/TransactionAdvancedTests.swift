@@ -192,10 +192,10 @@ extension DatabaseIntegrationTests {
                 let _ = try await repo.insert(TestUser(name: "Alice", email: "a@test.com", age: 30))
                 let _ = try await repo.insert(TestUser(name: "Bob", email: "b@test.com", age: 20))
 
-                let sum: Double? = try await repo.transaction { tx in
+                let sum: Int? = try await repo.transaction { tx in
                     try await tx.query(TestUser.self).sum { $0.age }
                 }
-                #expect(sum == 50.0)
+                #expect(sum == 50)
             }
         }
     }

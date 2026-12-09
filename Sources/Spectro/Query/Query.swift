@@ -479,35 +479,86 @@ public struct Query<T: Schema>: Sendable {
         return Page(items: items, totalCount: total, pageSize: size, pageNumber: page)
     }
 
-    public func sum<V: Numeric>(_ field: (QueryBuilder<T>) -> QueryField<V>) async throws -> Double? {
-        try await aggregateExecute(function: "SUM", column: field(QueryBuilder<T>()).name)
+    // MARK: - Aggregates
+    //
+    // Each result has the column's type, and is nil for an empty set. Each function has an
+    // overload for an optional column, whose NULLs it ignores as SQL does.
+
+    /// The sum of a numeric column, in the column's type. An integer or floating-point sum is
+    /// cast back to the column's SQL type, so one that does not fit throws instead of wrapping.
+    public func sum<V: DatabaseValue & Numeric>(_ field: (QueryBuilder<T>) -> QueryField<V>) async throws -> V? {
+        try await aggregateExecute(function: "SUM", column: field(QueryBuilder<T>()).name, cast: V.postgresType.aggregateCastName)
     }
 
-    public func avg<V: Numeric>(_ field: (QueryBuilder<T>) -> QueryField<V>) async throws -> Double? {
-        try await aggregateExecute(function: "AVG", column: field(QueryBuilder<T>()).name)
+    public func sum<V: DatabaseValue & Numeric>(_ field: (QueryBuilder<T>) -> QueryField<V?>) async throws -> V? {
+        try await aggregateExecute(function: "SUM", column: field(QueryBuilder<T>()).name, cast: V.postgresType.aggregateCastName)
     }
 
-    public func min<V: Numeric>(_ field: (QueryBuilder<T>) -> QueryField<V>) async throws -> Double? {
-        try await aggregateExecute(function: "MIN", column: field(QueryBuilder<T>()).name)
+    /// The mean of an integer column, as a `Double`.
+    public func avg<V: DatabaseValue & BinaryInteger>(_ field: (QueryBuilder<T>) -> QueryField<V>) async throws -> Double? {
+        try await aggregateExecute(function: "AVG", column: field(QueryBuilder<T>()).name, cast: "DOUBLE PRECISION")
     }
 
-    public func max<V: Numeric>(_ field: (QueryBuilder<T>) -> QueryField<V>) async throws -> Double? {
-        try await aggregateExecute(function: "MAX", column: field(QueryBuilder<T>()).name)
+    public func avg<V: DatabaseValue & BinaryInteger>(_ field: (QueryBuilder<T>) -> QueryField<V?>) async throws -> Double? {
+        try await aggregateExecute(function: "AVG", column: field(QueryBuilder<T>()).name, cast: "DOUBLE PRECISION")
     }
 
-    private func aggregateExecute(function: String, column: String) async throws -> Double? {
+    /// The mean of a floating-point column, as a `Double`.
+    public func avg<V: DatabaseValue & BinaryFloatingPoint>(_ field: (QueryBuilder<T>) -> QueryField<V>) async throws -> Double? {
+        try await aggregateExecute(function: "AVG", column: field(QueryBuilder<T>()).name, cast: "DOUBLE PRECISION")
+    }
+
+    public func avg<V: DatabaseValue & BinaryFloatingPoint>(_ field: (QueryBuilder<T>) -> QueryField<V?>) async throws -> Double? {
+        try await aggregateExecute(function: "AVG", column: field(QueryBuilder<T>()).name, cast: "DOUBLE PRECISION")
+    }
+
+    /// The mean of a `Decimal` column, as a `Decimal`.
+    public func avg(_ field: (QueryBuilder<T>) -> QueryField<Decimal>) async throws -> Decimal? {
+        try await aggregateExecute(function: "AVG", column: field(QueryBuilder<T>()).name, cast: nil)
+    }
+
+    public func avg(_ field: (QueryBuilder<T>) -> QueryField<Decimal?>) async throws -> Decimal? {
+        try await aggregateExecute(function: "AVG", column: field(QueryBuilder<T>()).name, cast: nil)
+    }
+
+    /// The least value of a column, such as a number, a date, or a string, in the column's type.
+    public func min<V: DatabaseValue & Comparable>(_ field: (QueryBuilder<T>) -> QueryField<V>) async throws -> V? {
+        try await aggregateExecute(function: "MIN", column: field(QueryBuilder<T>()).name, cast: nil)
+    }
+
+    public func min<V: DatabaseValue & Comparable>(_ field: (QueryBuilder<T>) -> QueryField<V?>) async throws -> V? {
+        try await aggregateExecute(function: "MIN", column: field(QueryBuilder<T>()).name, cast: nil)
+    }
+
+    /// The greatest value of a column, such as a number, a date, or a string, in the column's type.
+    public func max<V: DatabaseValue & Comparable>(_ field: (QueryBuilder<T>) -> QueryField<V>) async throws -> V? {
+        try await aggregateExecute(function: "MAX", column: field(QueryBuilder<T>()).name, cast: nil)
+    }
+
+    public func max<V: DatabaseValue & Comparable>(_ field: (QueryBuilder<T>) -> QueryField<V?>) async throws -> V? {
+        try await aggregateExecute(function: "MAX", column: field(QueryBuilder<T>()).name, cast: nil)
+    }
+
+    private func aggregateExecute<R: DatabaseValue>(function: String, column: String, cast: String?) async throws -> R? {
         try validateJoins()
         guard groupByFields.isEmpty else {
             let name = function.lowercased()
             throw SpectroError.invalidQuery("\(name)() of a grouped query has one value per group; use grouped\(name.capitalized)() instead")
         }
-        if distinctColumns != nil { return try await distinctRows().aggregateExecute(function: function, column: column) }
-        let sql = buildAggregateSQL(function: function, column: column)
+        if distinctColumns != nil { return try await distinctRows().aggregateExecute(function: function, column: column, cast: cast) }
+        var expression = "\(function)(\(qualifiedColumn(column)))"
+        if let cast { expression = "CAST(\(expression) AS \(cast))" }
         let results = try await executor.executeQuery(
-            sql: sql,
+            sql: buildAggregateSQL(expression: expression),
             parameters: filterParameters,
-            resultMapper: { row in
-                row.makeRandomAccess()[data: "agg_result"].double
+            resultMapper: { row -> R? in
+                let data = row.makeRandomAccess()[data: "agg_result"]
+                guard data.value != nil else { return nil }
+                // A value that does not fit the Swift type, such as a numeric of more than 38 digits.
+                guard let value = R.fromPostgresData(data) else {
+                    throw SpectroError.resultDecodingFailed(column: column, expectedType: "\(R.self)")
+                }
+                return value
             }
         )
         return results.first ?? nil
@@ -619,11 +670,11 @@ public struct Query<T: Schema>: Sendable {
         return whereClause.isEmpty ? sdFilter : "\(sdFilter) AND \(whereClause)"
     }
 
-    private func buildAggregateSQL(function: String, column: String) -> String {
+    private func buildAggregateSQL(expression: String) -> String {
         let joinClause = buildJoinClause()
         let effectiveWhere = buildWhereClause()
 
-        var sql = "SELECT CAST(\(function)(\(qualifiedColumn(column))) AS DOUBLE PRECISION) as agg_result FROM \(fromClause)"
+        var sql = "SELECT \(expression) as agg_result FROM \(fromClause)"
 
         if !joinClause.isEmpty { sql += " \(joinClause)" }
         if !effectiveWhere.isEmpty { sql += " WHERE \(effectiveWhere)" }
@@ -1418,4 +1469,20 @@ internal func extractFieldName<T: Schema, V>(from keyPath: KeyPath<T, V>, schema
     if let name = T._keyPathToColumn[keyPath] { return name }
     let keyPathString = "\(keyPath)"
     return keyPathString.components(separatedBy: ".").last ?? keyPathString
+}
+
+extension PostgresDataType {
+    /// The SQL type a sum is cast back to, so that it decodes as the column's Swift type.
+    /// PostgreSQL widens sums (`SUM` of `bigint` is `numeric`); the cast raises an error
+    /// on overflow rather than wrapping. `nil` keeps PostgreSQL's result type.
+    fileprivate var aggregateCastName: String? {
+        switch self {
+        case .int2: "SMALLINT"
+        case .int4: "INTEGER"
+        case .int8: "BIGINT"
+        case .float4: "REAL"
+        case .float8: "DOUBLE PRECISION"
+        default: nil
+        }
+    }
 }
