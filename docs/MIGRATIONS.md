@@ -1,6 +1,6 @@
 # Swift migrations
 
-This guide describes **Spectro 3.0.0**. The optional **SpectroMigrations** product, added in 2.1.0, compiles migrations into an executable. Existing SpectroKit applications and SQL migration directories retain their API and workflow. The same material is available as linked guides and API reference in the [DocC website](../Documentation/README.md).
+This guide describes **Spectro 4.0.0**. The optional **SpectroMigrations** product, added in 2.1.0, compiles migrations into an executable. Existing SpectroKit applications and SQL migration directories retain their API and workflow. The same material is available as linked guides and API reference in the [DocC website](../Documentation/README.md).
 
 Your application owns a compiled migration executable. The installed spectro CLI scaffolds files and launches that executable through SwiftPM during development. Production runs the built executable directly. Keep the app and migration target in the same package and commit Package.resolved so they use the same dependency versions.
 
@@ -17,14 +17,14 @@ For every command and option, see the [CLI reference](CLI.md).
 
 ## Set up a target
 
-For the 3.0.0 release, add the package dependency and install the matching CLI:
+For the 4.0.0 release, add the package dependency and install the matching CLI:
 
 ~~~swift
-.package(url: "https://github.com/roost-framework/Spectro.git", from: "3.0.0")
+.package(url: "https://github.com/roost-framework/Spectro.git", from: "4.0.0")
 ~~~
 
 ~~~sh
-mint install roost-framework/Spectro@3.0.0
+mint install roost-framework/Spectro@4.0.0
 spectro --version
 ~~~
 
@@ -392,7 +392,7 @@ The [IssueTracker example](../Examples/IssueTracker/README.md) adds a compiled S
 
 | Symptom | What to check |
 |---|---|
-| `migrate init` or `plan` is unknown | Install a 2.1.0 or later CLI, such as 3.0.0, and check `spectro --version`, or build it from a local checkout. The 2.0 CLI does not include these commands. |
+| `migrate init` or `plan` is unknown | Install a 2.1.0 or later CLI, such as 4.0.0, and check `spectro --version`, or build it from a local checkout. The 2.0 CLI does not include these commands. |
 | `No Swift migrations configured in this package` | Run `init` in the application package and keep `.spectro.json` beside its `Package.swift`. Discovery stops at the nearest package boundary. |
 | SwiftPM cannot find the migration product | Add the executable target printed by `init` to `Package.swift`; match its product name to `.spectro.json`. |
 | A generated declaration is absent from `plan` | Add its instance to `MigrationRegistry` in `Migrations.swift`. Source files are not registered automatically. |

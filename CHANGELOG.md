@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 4.0.0 — 2026-12-09
 
-Fixes from a review of 3.0.0. Several change behaviour that was silently wrong; check the ones marked **Changed** before upgrading.
+Spectro 4.0 fixes what a review of 3.0.0 found: places where the library returned a wrong result without an error where Ecto raises, and the connection pool, now PostgresNIO's `PostgresClient`. Entries marked **Changed** alter behaviour or break source; the [4.0 upgrade guide](docs/UPGRADING-4.0.md) covers each of them.
 
 ### Fixed
 
@@ -43,7 +43,7 @@ Fixes from a review of 3.0.0. Several change behaviour that was silently wrong; 
 
 ### Added
 
-- A `LICENSE` file (MIT), `docs/UPGRADING-3.0.md`, and macro expansion tests (`SpectroMacrosTests`).
+- A `LICENSE` file (MIT), `docs/UPGRADING-3.0.md`, `docs/UPGRADING-4.0.md`, and macro expansion tests (`SpectroMacrosTests`).
 - `min` and `max` work on any `Comparable` column, such as dates and strings, and on optional columns.
 
 ## 3.0.0 — 2026-10-22
