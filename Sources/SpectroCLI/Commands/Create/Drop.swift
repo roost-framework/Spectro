@@ -4,7 +4,7 @@ import NIOCore
 #if RichTerminal
 @preconcurrency import Noora
 #endif
-import PostgresKit
+import PostgresNIO
 @preconcurrency import Spectro
 import SpectroCommon
 

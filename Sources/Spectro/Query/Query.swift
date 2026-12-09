@@ -1,5 +1,5 @@
 import Foundation
-import PostgresKit
+import PostgresNIO
 import SpectroCommon
 
 /// Closure-based query builder for beautiful, type-safe database operations
@@ -379,8 +379,9 @@ public struct Query<T: Schema>: Sendable {
     // back into the struct via entity[keyPath: \.$posts] = loadedRelation.
     // The foreignKey parameter names the column on the *related* table that
     // holds the parent ID (HasMany / HasOne), or the column on *this* table
-    // that holds the related ID (BelongsTo). When omitted, the convention
-    // "<ParentTypeName>Id" is used (e.g. User → "userId").
+    // that holds the related ID (BelongsTo). When omitted, the foreign key declared
+    // on the relationship's wrapper is used, then the convention "<ParentTypeName>Id"
+    // (e.g. User → "userId").
 
     /// Load a has-many or many-to-many relationship in one query for all results.
     /// `customize` adjusts the query that loads the related records; see `PreloadQuery`.

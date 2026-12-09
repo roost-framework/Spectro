@@ -1,24 +1,21 @@
-// @preconcurrency suppresses Sendable warnings originating in NIO/PostgresKit types
-// that predate Swift 6. Remove when those packages gain full Sendable annotations.
-@preconcurrency import NIOCore
-@preconcurrency import PostgresKit
+import NIOConcurrencyHelpers
+import NIOCore
+import PostgresNIO
 import Foundation
 import Logging
 import NIOSSL
 
 public actor DatabaseConnection {
-    // nonisolated(unsafe): EventLoopGroupConnectionPool is not marked Sendable, but it
-    // guards its own state with a lock and per-event-loop storage, and this is a `let`, so
-    // nonisolated methods such as syncShutdown() can reach it without a data race.
-    private nonisolated(unsafe) let pools: EventLoopGroupConnectionPool<PostgresConnectionSource>
-    private nonisolated let eventLoopGroup: any EventLoopGroup
+    private nonisolated let client: PostgresClient
+    /// Runs `client.run()`, which must be running while the client leases connections.
+    /// Cancelling it closes every connection and fails waiting and later requests.
+    private nonisolated let clientRun: Task<Void, Never>
     private let configuration: DatabaseConfiguration
     private nonisolated let instrumentation: QueryInstrumentation
     private var isShutdown = false
 
     /// Tracks the number of in-flight query operations. shutdown() waits for
-    /// this to reach zero before tearing down the pool, preventing SIGBUS
-    /// crashes caused by NIO future callbacks accessing a freed pool.
+    /// this to reach zero before closing the pool, so it returns with them finished.
     private var activeOperations = 0
     private var shutdownContinuation: CheckedContinuation<Void, Never>?
     private var sandboxSavepoints = 0
@@ -32,23 +29,85 @@ public actor DatabaseConnection {
     public init(configuration: DatabaseConfiguration) throws {
         self.configuration = configuration
         self.instrumentation = QueryInstrumentation(logger: configuration.logger, observer: configuration.onQuery)
-        let sqlConfig = SQLPostgresConfiguration(
-            hostname: configuration.hostname,
+        var tls = PostgresClient.Configuration.TLS.disable
+        if let tlsConfiguration = configuration.tlsConfiguration {
+            // The client builds its context when it first connects; build one now so an
+            // invalid configuration fails here, as it always has.
+            _ = try NIOSSLContext(configuration: tlsConfiguration)
+            tls = .require(tlsConfiguration)
+        }
+        var clientConfiguration = PostgresClient.Configuration(
+            host: configuration.hostname,
             port: configuration.port,
             username: configuration.username,
             password: configuration.password,
             database: configuration.database,
-            tls: try configuration.tlsConfiguration.map { .require(try NIOSSLContext(configuration: $0)) } ?? .disable
+            tls: tls
         )
+        clientConfiguration.options.maximumConnections = configuration.maximumConnections
+        let client = PostgresClient(configuration: clientConfiguration)
+        self.client = client
+        // Detached, so the client's background work inherits no task-local values,
+        // such as a sandbox of the task that created this connection.
+        self.clientRun = Task.detached { await client.run() }
+    }
 
-        self.eventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: configuration.numberOfThreads)
-        let source = PostgresConnectionSource(sqlConfiguration: sqlConfig)
+    deinit {
+        clientRun.cancel()
+    }
 
-        self.pools = EventLoopGroupConnectionPool(
-            source: source,
-            maxConnectionsPerEventLoop: configuration.maxConnectionsPerEventLoop,
-            on: eventLoopGroup
-        )
+    /// Lease a pooled connection for `body`. Waiting for one honours cancellation, which
+    /// throws `CancellationError`, and `connectionAcquireTimeout`, which throws
+    /// `SpectroError.connectionPoolExhausted`. The limit never applies to `body`.
+    ///
+    /// `body` runs in a child task, so the timer can stop the wait without cancelling the
+    /// caller. Child tasks inherit the caller's cancellation and task-local values.
+    private nonisolated func withConnection<T: Sendable>(
+        _ body: @escaping @Sendable (PostgresConnection) async throws -> T
+    ) async throws -> T {
+        let client = self.client
+        let timeout = configuration.connectionAcquireTimeout
+        // Exactly one of the lease and the timer wins: the other sees the state already set.
+        let state = NIOLockedValueBox(AcquireState.waiting)
+        do {
+            return try await withThrowingTaskGroup(of: T?.self) { group in
+                group.addTask {
+                    try await client.withConnection { connection in
+                        let won = state.withLockedValue { state in
+                            guard state == .waiting else { return false }
+                            state = .leased
+                            return true
+                        }
+                        guard won else { throw AcquireTimedOut() }
+                        return try await body(connection)
+                    }
+                }
+                if let timeout {
+                    group.addTask {
+                        // Cancelled when the work finishes, or with the caller: no timeout then.
+                        guard (try? await Task.sleep(for: timeout)) != nil else { return nil }
+                        let won = state.withLockedValue { state in
+                            guard state == .waiting else { return false }
+                            state = .timedOut
+                            return true
+                        }
+                        if won { throw AcquireTimedOut() }
+                        return nil
+                    }
+                }
+                while let next = try await group.next() {
+                    if let result = next {
+                        group.cancelAll()
+                        return result
+                    }
+                }
+                preconditionFailure("The lease task returns or throws")
+            }
+        } catch is AcquireTimedOut {
+            throw SpectroError.connectionPoolExhausted
+        } catch where Task.isCancelled && state.withLockedValue({ $0 != .leased }) {
+            throw CancellationError()
+        }
     }
 
     // MARK: - Operation Tracking
@@ -91,24 +150,25 @@ public actor DatabaseConnection {
 
         let instrumentation = self.instrumentation
         let requested = ContinuousClock.now
-        return try await withCheckedThrowingContinuation { continuation in
-            let future: EventLoopFuture<[PostgresRow]> = self.pools.withConnection { connection in
+        let rows: [PostgresRow]
+        do {
+            rows = try await withConnection { connection in
                 let started = ContinuousClock.now
-                return instrumentation.observe(
+                return try await instrumentation.observe(
                     connection.query(sql, parameters).map(\.rows),
                     sql: sql, parameters: parameters, queued: requested.duration(to: started),
                     started: started, inTransaction: false, rowCount: \.count
-                )
+                ).get()
             }
-            future.whenComplete { result in
-                switch result {
-                case .success(let rows):
-                    do { continuation.resume(returning: try rows.map(resultMapper)) }
-                    catch { continuation.resume(throwing: SpectroError.queryExecutionFailed(sql: sql, error: error)) }
-                case .failure(let error): continuation.resume(throwing: SpectroError.queryExecutionFailed(sql: sql, error: error))
-                }
-            }
+        } catch let error as CancellationError {
+            throw error
+        } catch SpectroError.connectionPoolExhausted {
+            throw SpectroError.connectionPoolExhausted
+        } catch {
+            throw SpectroError.queryExecutionFailed(sql: sql, error: error)
         }
+        do { return try rows.map(resultMapper) }
+        catch { throw SpectroError.queryExecutionFailed(sql: sql, error: error) }
     }
 
     public func executeUpdate(sql: String, parameters: [PostgresData] = []) async throws {
@@ -131,47 +191,29 @@ public actor DatabaseConnection {
         try beginOperation()
         defer { endOperation() }
         try Task.checkCancellation()
-        let connection = try await requestConnection()
-        defer { pools.releaseConnection(connection) }
-        do {
-            let result = try await withTaskCancellationHandler {
-                try Task.checkCancellation()
-                let result = try await work(TransactionContext(connection: connection, instrumentation: instrumentation))
-                try Task.checkCancellation()
-                return result
-            } onCancel: {
-                // Closing an owned session interrupts SQL and releases server locks.
-                // The handler is removed before this connection is returned to the pool.
-                let _: EventLoopFuture<Void> = connection.close()
-            }
-            try await connection.close()
-            return result
-        } catch {
-            try? await connection.close()
-            if Task.isCancelled { throw CancellationError() }
-            throw error
-        }
-    }
-
-    /// Reserve a pooled connection outside `withConnection`, honoring cancellation.
-    private func requestConnection() async throws -> PostgresConnection {
-        let request = MigrationConnectionRequest()
-        // AsyncKit cannot remove a queued request. Track it until completion, even
-        // if the caller has already cancelled; a late connection is released unused.
-        try beginOperation()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                request.install(continuation)
-                pools.requestConnection().whenComplete { result in
-                    if !request.complete(result), case .success(let connection) = result {
-                        self.pools.releaseConnection(connection)
-                    }
-                    Task { await self.endOperation() }
+        let instrumentation = self.instrumentation
+        // withConnection awaits its child tasks before returning, so `work` does not escape.
+        return try await withoutActuallyEscaping(work) { work in try await withConnection { connection in
+            do {
+                let result = try await withTaskCancellationHandler {
+                    try Task.checkCancellation()
+                    let result = try await work(TransactionContext(connection: connection, instrumentation: instrumentation))
+                    try Task.checkCancellation()
+                    return result
+                } onCancel: {
+                    // Closing an owned session interrupts SQL and releases server locks.
+                    // The handler is removed before this connection is returned to the pool.
+                    let _: EventLoopFuture<Void> = connection.close()
                 }
+                try await connection.close()
+                return result
+            } catch {
+                // The pool drops a connection that closed while leased.
+                try? await connection.close()
+                if Task.isCancelled { throw CancellationError() }
+                throw error
             }
-        } onCancel: {
-            request.cancel()
-        }
+        } }
     }
 
     /// Run `work` in a transaction on one pooled connection: committed when `work` returns,
@@ -188,29 +230,30 @@ public actor DatabaseConnection {
         }
         try beginOperation()
         defer { endOperation() }
-        let connection = try await requestConnection()
-        defer { pools.releaseConnection(connection) }
-
-        let context = TransactionContext(connection: connection, instrumentation: instrumentation)
-        _ = try await context.run("BEGIN ISOLATION LEVEL \(isolation.sql)").get()
-        // `work` runs in the caller's task, so cancelling the caller cancels it. A cancelled
-        // caller never commits, even if `work` finished: its statements are rolled back.
-        let result: T
-        do {
-            result = try await work(context)
-            try Task.checkCancellation()
-            _ = try await context.end("COMMIT").get()
-        } catch {
+        let instrumentation = self.instrumentation
+        return try await withConnection { connection in
+            let context = TransactionContext(connection: connection, instrumentation: instrumentation)
+            _ = try await context.run("BEGIN ISOLATION LEVEL \(isolation.sql)").get()
+            // `work` runs in the caller's task, so cancelling the caller cancels it. A cancelled
+            // caller never commits, even if `work` finished: its statements are rolled back.
+            let result: T
             do {
-                _ = try await context.end("ROLLBACK").get()
-            } catch let rollbackError {
-                // The session's transaction state is unknown: never return it to the pool.
-                try? await connection.close()
-                throw SpectroError.transactionAndRollbackFailed(original: error, rollback: rollbackError)
+                result = try await work(context)
+                try Task.checkCancellation()
+                _ = try await context.end("COMMIT").get()
+            } catch {
+                do {
+                    _ = try await context.end("ROLLBACK").get()
+                } catch let rollbackError {
+                    // The session's transaction state is unknown: never return it to the pool,
+                    // which drops a connection that closed while leased.
+                    try? await connection.close()
+                    throw SpectroError.transactionAndRollbackFailed(original: error, rollback: rollbackError)
+                }
+                throw SpectroError.transactionFailed(underlying: error)
             }
-            throw SpectroError.transactionFailed(underlying: error)
+            return result
         }
-        return result
     }
 
     // MARK: - Sandbox
@@ -248,9 +291,16 @@ public actor DatabaseConnection {
         if try sandboxBinding() != nil { return try await body() }
         try beginOperation()
         defer { endOperation() }
-        let connection = try await requestConnection()
-        defer { pools.releaseConnection(connection) }
+        // withConnection awaits its child tasks before returning, so `body` does not escape.
+        return try await withoutActuallyEscaping(body) { body in
+            try await withConnection { connection in try await self.runSandbox(on: connection, body) }
+        }
+    }
 
+    private func runSandbox<T: Sendable>(
+        on connection: PostgresConnection,
+        _ body: @Sendable () async throws -> T
+    ) async throws -> T {
         let binding = SandboxBinding(
             id: UUID(),
             owner: ObjectIdentifier(self),
@@ -354,9 +404,8 @@ public actor DatabaseConnection {
 
     /// Gracefully shuts down the database connection pool.
     ///
-    /// Waits for all in-flight operations to complete before tearing down the
-    /// pool, preventing SIGBUS crashes from NIO future callbacks referencing
-    /// freed pool memory.
+    /// Refuses new operations, waits for in-flight ones to complete, then closes
+    /// every pooled connection and returns once they are closed.
     public func shutdown() async {
         guard !isShutdown else { return }
         isShutdown = true
@@ -367,26 +416,15 @@ public actor DatabaseConnection {
             }
         }
 
-        // Errors are advisory: the pool is shut down when this returns. Best-effort, as below.
-        try? await shutdownPools()
-        do {
-            try await eventLoopGroup.shutdownGracefully()
-        } catch {
-            // Best-effort; don't propagate
-        }
+        clientRun.cancel()
+        await clientRun.value
     }
 
-    private nonisolated func shutdownPools() async throws {
-        try await pools.shutdownAsync()
-    }
-
-    /// Blocking teardown for synchronous callers, such as tests that cannot await
-    /// `shutdown()`. It blocks the calling thread, so never call it from an event loop.
-    /// Both calls are idempotent, so it is safe after `shutdown()`. It does not wait for
-    /// in-flight operations, unlike `shutdown()`.
+    /// Teardown for synchronous callers that cannot await `shutdown()`. It closes the pool
+    /// and returns without waiting: in-flight operations fail, and connections finish
+    /// closing in the background. Safe to call more than once, and after `shutdown()`.
     nonisolated public func syncShutdown() {
-        pools.shutdown()
-        try? eventLoopGroup.syncShutdownGracefully()
+        clientRun.cancel()
     }
 
     // MARK: - Health Check
@@ -421,9 +459,18 @@ public struct DatabaseConfiguration: Sendable {
     public let username: String
     public let password: String
     public let database: String
+    /// With `numberOfThreads`, sizes the pool: it opens at most
+    /// `maxConnectionsPerEventLoop × numberOfThreads` connections, the total the pool of
+    /// Spectro 3.0 kept. For a pool of `n` connections, pass `n` here and `1` for `numberOfThreads`.
     public let maxConnectionsPerEventLoop: Int
+    /// A factor of the pool's size; see `maxConnectionsPerEventLoop`. Connections run on
+    /// PostgresNIO's shared event loops, so it no longer sets a number of threads.
     public let numberOfThreads: Int
     public let tlsConfiguration: TLSConfiguration?
+    /// How long a statement, transaction, sandbox, or migration session waits for a pooled
+    /// connection before throwing `SpectroError.connectionPoolExhausted`. It bounds only the
+    /// wait, never the work done with the connection. `nil` waits until the task is cancelled.
+    public let connectionAcquireTimeout: Duration?
     /// Receives a debug message for each statement, with its SQL and timings but not its
     /// bound values. `nil`, the default, logs nothing.
     public let logger: Logger?
@@ -439,9 +486,11 @@ public struct DatabaseConfiguration: Sendable {
         maxConnectionsPerEventLoop: Int = 4,
         numberOfThreads: Int = System.coreCount,
         tlsConfiguration: TLSConfiguration? = nil,
+        connectionAcquireTimeout: Duration? = .seconds(10),
         logger: Logger? = nil,
         onQuery: QueryObserver? = nil
     ) {
+        self.connectionAcquireTimeout = connectionAcquireTimeout
         self.hostname = hostname
         self.port = port
         self.username = username
@@ -452,6 +501,12 @@ public struct DatabaseConfiguration: Sendable {
         self.tlsConfiguration = tlsConfiguration
         self.logger = logger
         self.onQuery = onQuery
+    }
+
+    /// The most connections the pool opens, at least one.
+    var maximumConnections: Int {
+        let (product, overflow) = maxConnectionsPerEventLoop.multipliedReportingOverflow(by: numberOfThreads)
+        return overflow ? .max : max(1, product)
     }
 
     public static func fromEnvironment() throws -> DatabaseConfiguration {
@@ -496,24 +551,10 @@ extension DatabaseConfiguration: CustomStringConvertible, CustomDebugStringConve
 }
 
 // MARK: - TransactionContext
-//
-// `TransactionContext` is marked `@unchecked Sendable` with the following safety contract:
-//
-// 1. The wrapped `PostgresConnection` is pinned to a single NIO EventLoop for
-//    the entire lifetime of the transaction.
-// 2. `TransactionContext` instances are created inside `transaction()` and are
-//    only valid within the transaction closure scope.
-// 3. All operations on the connection are serialized by the EventLoop.
-// 4. The context MUST NOT be stored or used after the transaction closure returns.
-//
-// This is safe because NIO's EventLoop guarantees single-threaded execution for
-// all operations scheduled on it. The `@unchecked Sendable` allows passing the
-// context to async closures that may resume on different threads, but all actual
-// database operations are dispatched back to the connection's EventLoop.
-//
-// Remove this workaround when PostgresNIO adds native Sendable conformance.
 
-public struct TransactionContext: @unchecked Sendable {
+/// Statements on one leased connection: a transaction, a savepoint, a sandbox, or a migration
+/// session. It stops sending statements once it ends, before its connection returns to the pool.
+public struct TransactionContext: Sendable {
     let connection: PostgresConnection
     let instrumentation: QueryInstrumentation
     private let lifetime: TransactionLifetime
@@ -580,6 +621,7 @@ public struct TransactionContext: @unchecked Sendable {
 
 /// Whether a transaction context may still send statements. Sending holds the locks of the
 /// context and its parents, so a statement is either sent before the one that ends them or fails.
+/// `@unchecked Sendable`: `lock` guards `open`, its only mutable state. (`Mutex` needs macOS 15.)
 private final class TransactionLifetime: @unchecked Sendable {
     private let lock = NSLock()
     private var open = true
@@ -616,43 +658,9 @@ private enum DatabaseConnectionError: Error {
     case invalidConfiguration
 }
 
-/// Synchronizes cancellation with a non-cancellable NIO pool request. The lock
-/// protects only continuation ownership; callbacks always resume outside the lock.
-private final class MigrationConnectionRequest: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<PostgresConnection, any Error>?
-    private var cancelled = false
-    private var completed = false
-
-    func install(_ continuation: CheckedContinuation<PostgresConnection, any Error>) {
-        let cancelled = lock.withLock {
-            if self.cancelled { return true }
-            self.continuation = continuation
-            return false
-        }
-        if cancelled { continuation.resume(throwing: CancellationError()) }
-    }
-
-    func complete(_ result: Result<PostgresConnection, any Error>) -> Bool {
-        let continuation = lock.withLock {
-            completed = true
-            let continuation = self.continuation
-            self.continuation = nil
-            return continuation
-        }
-        guard let continuation else { return false }
-        continuation.resume(with: result)
-        return true
-    }
-
-    func cancel() {
-        let continuation = lock.withLock {
-            guard !completed else { return nil as CheckedContinuation<PostgresConnection, any Error>? }
-            cancelled = true
-            let continuation = self.continuation
-            self.continuation = nil
-            return continuation
-        }
-        continuation?.resume(throwing: CancellationError())
-    }
+/// Who took a connection request: the lease, or the acquire timeout.
+private enum AcquireState: Sendable {
+    case waiting, leased, timedOut
 }
+
+private struct AcquireTimedOut: Error {}

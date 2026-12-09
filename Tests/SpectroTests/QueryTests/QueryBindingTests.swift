@@ -1,6 +1,6 @@
 import Testing
 import Foundation
-import PostgresKit
+import PostgresNIO
 @testable import Spectro
 
 @Schema("renamed_items")

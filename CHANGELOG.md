@@ -14,7 +14,18 @@ Fixes from a review of 3.0.0. Several change behaviour that was silently wrong; 
 - **Changed:** cancelling the task that runs `transaction` rolls the transaction back and throws `transactionFailed` wrapping `CancellationError`; the closure kept running and committed. A failed ROLLBACK closes the connection instead of returning it to the pool.
 - The query logger records the redacted error description and its SQLSTATE under `sqlstate`, not the debug form, which could include the query and its bound values.
 - Printing, interpolating, or dumping a `DatabaseConfiguration` hides its password.
-- `shutdown()` no longer blocks a thread while closing the pool. Requires async-kit 1.20.0.
+- **Changed:** Spectro pools connections with PostgresNIO's `PostgresClient` and no longer depends on postgres-kit, sql-kit, or async-kit; it requires postgres-nio 1.31.0. The pool opens up to `maxConnectionsPerEventLoop × numberOfThreads` connections on PostgresNIO's shared event loops and closes those idle for 60 seconds; `numberOfThreads` no longer starts threads.
+- **Changed:** a statement, transaction, sandbox, or migration session waits at most `DatabaseConfiguration.connectionAcquireTimeout` for a pooled connection, 10 seconds by default as with the old pool, then throws `SpectroError.connectionPoolExhausted`, which was never thrown before; pass `nil` to wait without a limit. The limit covers only the wait, never the work on the connection. A waiting task that is cancelled throws `CancellationError`.
+- `shutdown()` waits for operations in flight, then closes the pool without blocking a thread; `syncShutdown()` closes it without waiting.
+- **Changed:** `preload` and `castAssoc` use the `foreignKey` declared on `@HasMany`, `@HasOne`, and `@BelongsTo`; they used the naming convention. An argument at the call still wins.
+- `@Schema` warns when a `@BelongsTo` has no matching `@ForeignKey` property; it silently got no lazy loader and read as `nil`.
+- Reading a relationship that was never loaded logs an error in release builds; it returned an empty value with no trace.
+- `validateUniqueness` checks a `@Column("name")` field's own column.
+- **Changed:** `validateFormat` fails when the pattern is invalid; it passed.
+- **Changed:** `validateNumber` compares `Decimal` values exactly, not as `Double`.
+- **Changed:** `validateInclusion` and `validateExclusion` by field name compare values with their types: `1` no longer matches `"1"`, nor an enum its raw string.
+- **Changed:** permitting a field the schema lacks makes `applyChanges()`, `applyToInstance()`, insert and update throw `invalidField`; it was dropped.
+- Migration SQL is split only at semicolons outside parentheses and outside `BEGIN ATOMIC ... END` function and procedure bodies. A body or a rule with several actions, such as `DO ALSO (INSERT ...; UPDATE ...)`, was cut at its first semicolon and rejected or run in halves.
 - `SpectroMigrations` builds when Spectro is a dependency with `traits: []`; `MigrationCommand` exists only with the `Migrations` trait.
 - **Changed:** a `.sql` file in a migration directory not named `<unix_epoch_seconds>_<name>.sql` fails with an error naming the file, instead of being silently skipped.
 - **Changed:** `spectro database drop` without a terminal and without `--force` exits non-zero and says to pass `--force`; it printed "Drop cancelled" and exited 0, or crashed in the rich-terminal build.

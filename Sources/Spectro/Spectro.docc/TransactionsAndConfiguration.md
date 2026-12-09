@@ -19,7 +19,9 @@ let configuration = DatabaseConfiguration(
 let client = try Spectro(configuration: configuration)
 ```
 
-``DatabaseConfiguration`` also accepts `tlsConfiguration` when your deployment requires TLS. ``DatabaseConnection`` validates connection settings before allocating its event-loop threads and honors the supplied TLS configuration.
+The client keeps a pool of at most `maxConnectionsPerEventLoop × numberOfThreads` connections, 8 here, opened on demand and closed after 60 idle seconds. Connections run on PostgresNIO's shared event loops; `numberOfThreads` only scales the pool's size. An operation waits at most `connectionAcquireTimeout`, 10 seconds by default, for a connection and then throws ``SpectroError/connectionPoolExhausted``; pass `nil` to wait without a limit. The limit covers only the wait, never the work on the connection. A waiting task that is cancelled throws `CancellationError`.
+
+``DatabaseConfiguration`` also accepts `tlsConfiguration` when your deployment requires TLS. ``DatabaseConnection`` rejects an invalid TLS configuration when it is created and honors the supplied one.
 
 `DatabaseConfiguration.fromEnvironment()` reads `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME` from process environment. The username, password, and database are required. Host defaults to `localhost`; an absent or noninteger port falls back to `5432`. The default Swift migration command provider has a stricter port policy, documented in its API collection.
 

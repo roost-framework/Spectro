@@ -1,5 +1,5 @@
 import Foundation
-import PostgresKit
+import PostgresNIO
 
 /// Types a `@ForeignKey` can hold: a `PrimaryKeyType`, or an `Optional` of one for a
 /// nullable foreign key.

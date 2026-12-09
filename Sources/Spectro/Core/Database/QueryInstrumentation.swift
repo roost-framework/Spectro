@@ -77,7 +77,7 @@ struct QueryInstrumentation: Sendable {
         observer?(event)
     }
 
-    /// The SQLSTATE of a server error. The future-based query API PostgresKit uses turns
+    /// The SQLSTATE of a server error. The legacy `[PostgresData]` query API Spectro uses turns
     /// server errors into the legacy `PostgresError.server`; others stay `PSQLError`.
     private static func sqlState(_ error: any Error) -> String? {
         switch error {

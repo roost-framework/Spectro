@@ -1,6 +1,6 @@
 import ArgumentParser
 import Foundation
-import PostgresKit
+import PostgresNIO
 
 /// Validate a database identifier to prevent SQL injection.
 /// PostgreSQL identifiers can't be parameterized, so we allowlist safe characters.

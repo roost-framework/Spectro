@@ -24,10 +24,10 @@ let package = Package(
         .default(enabledTraits: ["CLI", "Migrations", "RichTerminal"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/vapor/postgres-kit.git", from: "2.7.0"),
-        .package(url: "https://github.com/vapor/sql-kit.git", from: "3.30.0"),
+        // 1.31.0: PostgresClient closes leased connections on shutdown without crashing (1.30.0)
+        // and destroys backing-off connections correctly (1.31.0).
+        .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.31.0"),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.2.0"),
-        .package(url: "https://github.com/vapor/async-kit.git", from: "1.20.0"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.5.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.34.0"),
         .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "600.0.0"),
@@ -54,10 +54,9 @@ let package = Package(
             dependencies: [
                 "SpectroCommon",
                 "SpectroMacros",
-                .product(name: "PostgresKit", package: "postgres-kit"),
-                .product(name: "SQLKit", package: "sql-kit"),
-                .product(name: "AsyncKit", package: "async-kit"),
-                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "PostgresNIO", package: "postgres-nio"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "Logging", package: "swift-log"),
             ],
             path: "Sources/Spectro",

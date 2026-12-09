@@ -1,5 +1,5 @@
 import Foundation
-@preconcurrency import PostgresKit
+@preconcurrency import PostgresNIO
 
 /// Typealias to disambiguate Spectro type from Spectro module.
 /// Use `SpectroClient` when `import Spectro` causes ambiguity.

@@ -51,7 +51,7 @@ Browse guides and searchable API reference in the [documentation for the latest 
 - **Changesets** -- permitted-field casting, validation, serializable errors, and insert/update inside transactions
 - **Embedded schemas** -- `@EmbeddedSchema` values stored as `jsonb`, cast and validated with `castEmbed`, like Ecto's `embedded_schema`
 - **Pagination and soft deletes** -- counted pages and opt-in deleted-record filtering
-- **Actor-based connection pooling** -- built on SwiftNIO and PostgresKit
+- **Actor-based connection pooling** -- built on PostgresNIO's `PostgresClient`
 - **Plain SQL migrations** -- timestamped `.sql` files with `-- migrate:up` / `-- migrate:down` markers
 - **Swift migrations** -- an optional `SpectroMigrations` DSL and a project-owned executable; see the [adoption and deployment guide](docs/MIGRATIONS.md)
 - **CLI tool** -- `spectro` binary for database creation, migrations, and status
@@ -1302,7 +1302,7 @@ Spectro is organized into five production targets:
 
 ### Core actors
 
-- **`DatabaseConnection`** -- wraps an NIO `EventLoopGroupConnectionPool<PostgresConnectionSource>`; bridges futures to async/await via `withCheckedThrowingContinuation`; tracks in-flight operations for safe shutdown
+- **`DatabaseConnection`** -- wraps PostgresNIO's `PostgresClient`, whose `run()` it starts on creation and stops in `shutdown()`; leases one connection per statement, transaction, sandbox, or migration session; tracks in-flight operations for safe shutdown
 - **`GenericDatabaseRepo`** -- implements the `Repo` protocol; primary CRUD layer with query building, raw SQL, and transaction support
 - **`SchemaRegistry`** -- singleton actor; inspects schema types via `Mirror`; caches field metadata for row mapping
 
@@ -1324,7 +1324,7 @@ Spectro is organized into five production targets:
 Spectro (facade)
   └─ GenericDatabaseRepo (actor, Repo protocol)
        └─ DatabaseConnection (actor, QueryExecutor protocol)
-            └─ EventLoopGroupConnectionPool<PostgresConnectionSource>
+            └─ PostgresClient (PostgresNIO connection pool)
                  └─ PostgresConnection (NIO EventLoop)
 
 Query<T> ──execute──▶ QueryExecutor.executeQuery()
@@ -1381,12 +1381,14 @@ let config = DatabaseConfiguration(
     username: "app",
     password: "secret",
     database: "production",
-    maxConnectionsPerEventLoop: 8,
-    numberOfThreads: System.coreCount,
+    maxConnectionsPerEventLoop: 16,  // with numberOfThreads: 1, a pool of 16 connections
+    numberOfThreads: 1,
     tlsConfiguration: TLSConfiguration.makeClientConfiguration() // import NIOSSL
 )
 let spectro = try Spectro(configuration: config)
 ```
+
+The pool opens connections on demand, up to `maxConnectionsPerEventLoop × numberOfThreads` (by default 4 × the number of cores, the total of earlier releases), and closes those idle for 60 seconds. Connections run on PostgresNIO's shared event loops, so `numberOfThreads` no longer starts threads; it only scales the pool's size.
 
 Pass `logger` to log each statement at debug level with its SQL, row count, and timings, never its bound values. Pass `onQuery` to receive a `QueryEvent` per statement, with its SQL, parameters, query time, queue time, row count, and error, for metrics or tracing:
 
@@ -1431,9 +1433,7 @@ swift build --product spectro
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| [postgres-kit](https://github.com/vapor/postgres-kit) | 2.7+ | PostgreSQL driver and connection pooling |
-| [sql-kit](https://github.com/vapor/sql-kit) | 3.30+ | SQL building utilities |
-| [async-kit](https://github.com/vapor/async-kit) | 1.15+ | Connection pool infrastructure |
+| [postgres-nio](https://github.com/vapor/postgres-nio) | 1.31+ | PostgreSQL driver and connection pool (`PostgresClient`) |
 | [swift-nio](https://github.com/apple/swift-nio) | 2.34+ | Async I/O runtime |
 | [swift-argument-parser](https://github.com/apple/swift-argument-parser) | 1.2+ | CLI argument parsing |
 | [swift-syntax](https://github.com/swiftlang/swift-syntax) | 600+ | `@Schema` macro implementation |
@@ -1584,7 +1584,7 @@ Nested transactions are not supported. Keep all work within a single `transactio
 
 ### Connection lifecycle
 
-Always call `await spectro.shutdown()` before releasing the `Spectro` instance. The connection pool tracks in-flight operations and waits for them to complete before tearing down.
+Always call `await spectro.shutdown()` before releasing the `Spectro` instance. The connection pool tracks in-flight operations and waits for them to complete, then closes its connections and returns once they are closed. A task waits at most `connectionAcquireTimeout` (10 seconds by default; `nil` for no limit) for a pooled connection, then throws `SpectroError.connectionPoolExhausted`; the limit never cuts short work on a connection. A waiting task that is cancelled throws `CancellationError`.
 
 Test crashes are failures. CI uses the exit status of `swift test`, including compilation errors and signals, rather than inferring success from partial output.
 

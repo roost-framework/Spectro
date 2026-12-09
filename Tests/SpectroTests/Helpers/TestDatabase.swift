@@ -21,7 +21,7 @@ struct TestDatabase {
     static let database = ProcessInfo.processInfo.environment["TEST_DB_NAME"] ?? "spectro_test"
 
     /// Create a fresh Spectro instance. For most integration tests, prefer `sharedRepo()`
-    /// to avoid EventLoopGroup churn. Use this only when you need a connection with a
+    /// to avoid opening a pool per test. Use this only when you need a connection with a
     /// specific configuration, or when you'll call `shutdown()` yourself.
     static func makeSpectro() throws -> Spectro {
         let config = DatabaseConfiguration(

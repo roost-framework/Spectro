@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import PostgresKit
+import PostgresNIO
 @testable import Spectro
 
 @Schema("server_error_accounts")

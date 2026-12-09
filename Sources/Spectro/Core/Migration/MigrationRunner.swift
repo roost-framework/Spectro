@@ -1,5 +1,5 @@
 import Foundation
-@preconcurrency import PostgresKit
+@preconcurrency import PostgresNIO
 import SpectroCommon
 
 /// Shared migration lifecycle. The session lock spans discovery and all selected transactions.

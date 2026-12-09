@@ -1,5 +1,5 @@
 import Foundation
-import PostgresKit
+import PostgresNIO
 
 public indirect enum ConditionValue: Sendable, Equatable, Encodable {
     case string(String)
