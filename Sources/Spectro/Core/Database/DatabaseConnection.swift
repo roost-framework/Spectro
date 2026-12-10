@@ -10,6 +10,12 @@ public actor DatabaseConnection {
     /// Runs `client.run()`, which must be running while the client leases connections.
     /// Cancelling it closes every connection and fails waiting and later requests.
     private nonisolated let clientRun: Task<Void, Never>
+    /// The client's settings for one connection outside the pool: see `connectionFailure()`.
+    private nonisolated let directConfiguration: PostgresConnection.Configuration
+    /// Whether the pool has handed out a connection yet.
+    private nonisolated let hasLeased = NIOLockedValueBox(false)
+    /// How long the pool's first lease may take before the server is asked directly.
+    private static let firstLeaseGrace: Duration = .seconds(1)
     private let configuration: DatabaseConfiguration
     private nonisolated let instrumentation: QueryInstrumentation
     private var isShutdown = false
@@ -30,12 +36,20 @@ public actor DatabaseConnection {
         self.configuration = configuration
         self.instrumentation = QueryInstrumentation(logger: configuration.logger, observer: configuration.onQuery)
         var tls = PostgresClient.Configuration.TLS.disable
+        var directTLS = PostgresConnection.Configuration.TLS.disable
         if let tlsConfiguration = configuration.tlsConfiguration {
             // The client builds its context when it first connects; build one now so an
             // invalid configuration fails here, as it always has.
-            _ = try NIOSSLContext(configuration: tlsConfiguration)
+            directTLS = .require(try NIOSSLContext(configuration: tlsConfiguration))
             tls = .require(tlsConfiguration)
         }
+        var directConfiguration = PostgresConnection.Configuration(
+            host: configuration.hostname, port: configuration.port, username: configuration.username,
+            password: configuration.password, database: configuration.database, tls: directTLS
+        )
+        // A host that drops packets must not add PostgresNIO's 10 seconds to a wait that already failed.
+        directConfiguration.options.connectTimeout = .seconds(3)
+        self.directConfiguration = directConfiguration
         var clientConfiguration = PostgresClient.Configuration(
             host: configuration.hostname,
             port: configuration.port,
@@ -60,6 +74,12 @@ public actor DatabaseConnection {
     /// throws `CancellationError`, and `connectionAcquireTimeout`, which throws
     /// `SpectroError.connectionPoolExhausted`. The limit never applies to `body`.
     ///
+    /// The client retries a connection it cannot open without saying why, so a wait that
+    /// runs out asks the server directly: if it cannot be reached with this configuration,
+    /// the wait throws `SpectroError.connectionFailed` with the reason. Until the pool has
+    /// handed out its first connection, that question is asked after `firstLeaseGrace`,
+    /// so a wrong host, database or password fails in about a second.
+    ///
     /// `body` runs in a child task, so the timer can stop the wait without cancelling the
     /// caller. Child tasks inherit the caller's cancellation and task-local values.
     private nonisolated func withConnection<T: Sendable>(
@@ -79,20 +99,33 @@ public actor DatabaseConnection {
                             return true
                         }
                         guard won else { throw AcquireTimedOut() }
+                        self.hasLeased.withLockedValue { $0 = true }
                         return try await body(connection)
                     }
                 }
                 if let timeout {
                     group.addTask {
-                        // Cancelled when the work finishes, or with the caller: no timeout then.
-                        guard (try? await Task.sleep(for: timeout)) != nil else { return nil }
+                        // The sleeps are cancelled when the work finishes, or with the caller: no timeout then.
+                        let deadline = ContinuousClock.now + timeout
+                        var asked = false
+                        var cause: (any Error)?
+                        if timeout > Self.firstLeaseGrace, !self.hasLeased.withLockedValue({ $0 }) {
+                            guard (try? await Task.sleep(for: Self.firstLeaseGrace)) != nil else { return nil }
+                            cause = await self.connectionFailure()
+                            asked = true
+                        }
+                        // A server that answered leaves the pool the rest of the wait.
+                        if cause == nil {
+                            guard (try? await Task.sleep(until: deadline)) != nil else { return nil }
+                        }
                         let won = state.withLockedValue { state in
                             guard state == .waiting else { return false }
                             state = .timedOut
                             return true
                         }
-                        if won { throw AcquireTimedOut() }
-                        return nil
+                        guard won else { return nil }
+                        if !asked { cause = await self.connectionFailure() }
+                        throw AcquireTimedOut(cause: cause)
                     }
                 }
                 while let next = try await group.next() {
@@ -103,10 +136,27 @@ public actor DatabaseConnection {
                 }
                 preconditionFailure("The lease task returns or throws")
             }
-        } catch is AcquireTimedOut {
+        } catch let timedOut as AcquireTimedOut {
+            if let cause = timedOut.cause { throw SpectroError.connectionFailed(underlying: cause) }
             throw SpectroError.connectionPoolExhausted
         } catch where Task.isCancelled && state.withLockedValue({ $0 != .leased }) {
             throw CancellationError()
+        }
+    }
+
+    /// Opens one connection outside the pool and closes it. Returns why it could not be
+    /// opened: the server's refusal, or the network error. `nil` means the server accepts
+    /// this configuration, so a wait that ran out was for a busy pool.
+    private nonisolated func connectionFailure() async -> (any Error)? {
+        do {
+            let connection = try await PostgresConnection.connect(
+                configuration: directConfiguration, id: 0,
+                logger: Logger(label: "spectro.connection-check") { _ in SwiftLogNoOpLogHandler() }
+            )
+            try? await connection.close()
+            return nil
+        } catch {
+            return error
         }
     }
 
@@ -164,6 +214,8 @@ public actor DatabaseConnection {
             throw error
         } catch SpectroError.connectionPoolExhausted {
             throw SpectroError.connectionPoolExhausted
+        } catch SpectroError.connectionFailed(let underlying) {
+            throw SpectroError.connectionFailed(underlying: underlying)
         } catch {
             throw SpectroError.queryExecutionFailed(sql: sql, error: error)
         }
@@ -702,4 +754,7 @@ private enum AcquireState: Sendable {
     case waiting, leased, timedOut
 }
 
-private struct AcquireTimedOut: Error {}
+/// The wait for a connection ran out. `cause` is why the server cannot be reached, if it cannot.
+private struct AcquireTimedOut: Error {
+    var cause: (any Error)?
+}

@@ -19,7 +19,7 @@ let configuration = DatabaseConfiguration(
 let client = try Spectro(configuration: configuration)
 ```
 
-The client keeps a pool of at most `maxConnectionsPerEventLoop × numberOfThreads` connections, 8 here, opened on demand and closed after 60 idle seconds. Connections run on PostgresNIO's shared event loops; `numberOfThreads` only scales the pool's size. An operation waits at most `connectionAcquireTimeout`, 10 seconds by default, for a connection and then throws ``SpectroError/connectionPoolExhausted``; pass `nil` to wait without a limit. The limit covers only the wait, never the work on the connection. A waiting task that is cancelled throws `CancellationError`.
+The client keeps a pool of at most `maxConnectionsPerEventLoop × numberOfThreads` connections, 8 here, opened on demand and closed after 60 idle seconds. Connections run on PostgresNIO's shared event loops; `numberOfThreads` only scales the pool's size. An operation waits at most `connectionAcquireTimeout`, 10 seconds by default, for a connection and then throws ``SpectroError/connectionPoolExhausted``; pass `nil` to wait without a limit. When the wait runs out because the server cannot be reached with the configuration, it throws ``SpectroError/connectionFailed(underlying:)`` with the reason instead, such as a database that does not exist, and a pool that has not handed out a connection yet finds that out after one second. The limit covers only the wait, never the work on the connection. A waiting task that is cancelled throws `CancellationError`.
 
 ``DatabaseConfiguration`` also accepts `tlsConfiguration` when your deployment requires TLS. ``DatabaseConnection`` rejects an invalid TLS configuration when it is created and honors the supplied one.
 

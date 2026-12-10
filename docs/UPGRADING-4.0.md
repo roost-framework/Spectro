@@ -25,7 +25,7 @@ import PostgresNIO
 Waiting for a connection changed in three ways:
 
 - The wait is bounded by a new option, `connectionAcquireTimeout`, 10 seconds by default as with the old pool. Pass `nil` for no limit. The limit covers only the wait, never the work done on the connection.
-- When it expires, the operation throws `SpectroError.connectionPoolExhausted`. In 3.x that case was never thrown, and a pool timeout surfaced as `queryExecutionFailed`.
+- When it expires, the operation throws `SpectroError.connectionPoolExhausted`. In 3.x that case was never thrown, and a pool timeout surfaced as `queryExecutionFailed`. From 4.1.0, a wait that runs out because the server cannot be reached throws `SpectroError.connectionFailed` with the reason, after one second when the pool has no connection yet; in 4.0.0 that case also threw `connectionPoolExhausted`.
 - A waiting task that is cancelled throws `CancellationError`, not a `SpectroError`, and so does a statement started from a task that is already cancelled; in 3.x the statement ran.
 
 ```swift

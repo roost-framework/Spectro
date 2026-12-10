@@ -94,3 +94,12 @@ extension DatabaseServerError {
         }
     }
 }
+
+/// Why a connection could not be opened: the server's message, else the network error.
+/// `PSQLError` describes itself without either, to keep details out of logs by accident;
+/// neither holds a secret here.
+func connectionFailureReason(_ error: any Error) -> String {
+    guard let error = error as? PSQLError else { return error.localizedDescription }
+    if let message = error.serverInfo?[.message] { return message }
+    return error.underlying.map { "\($0)" } ?? "\(error.code)"
+}

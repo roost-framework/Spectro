@@ -98,6 +98,54 @@ struct ConnectionPoolTests {
         await db.shutdown()
     }
 
+    /// The error of a statement on a pool that cannot connect, with how long it took.
+    private func connectionError(
+        port: Int = TestDatabase.port, database: String, acquireTimeout: Duration
+    ) async throws -> (error: SpectroError?, waited: Duration) {
+        let db = try DatabaseConnection(configuration: DatabaseConfiguration(
+            hostname: TestDatabase.hostname, port: port, username: TestDatabase.username,
+            password: TestDatabase.password, database: database, connectionAcquireTimeout: acquireTimeout
+        ))
+        let started = ContinuousClock.now
+        var failure: SpectroError?
+        do {
+            _ = try await db.testConnection()
+        } catch {
+            failure = error as? SpectroError
+        }
+        let waited = started.duration(to: .now)
+        await db.shutdown()
+        return (failure, waited)
+    }
+
+    @Test("A database the server refuses fails with the server's reason, without waiting out a long timeout",
+          arguments: [Duration.milliseconds(300), .seconds(30)])
+    func refusedConnectionSaysWhy(acquireTimeout: Duration) async throws {
+        let (error, waited) = try await connectionError(database: "spectro_no_such_database", acquireTimeout: acquireTimeout)
+        guard case .connectionFailed = error else {
+            Issue.record("Expected connectionFailed, got \(String(describing: error))")
+            return
+        }
+        #expect(error?.serverError?.sqlState == "3D000")
+        #expect(error?.localizedDescription.contains("spectro_no_such_database") == true, "\(error?.localizedDescription ?? "")")
+        #expect(waited < .seconds(10), "Waited \(waited)")
+    }
+
+    @Test("A server that does not answer fails with connectionFailed and the network error")
+    func unreachableServerSaysWhy() async throws {
+        // Nothing listens on port 1.
+        let (error, waited) = try await connectionError(port: 1, database: TestDatabase.database, acquireTimeout: .seconds(30))
+        guard case .connectionFailed = error else {
+            Issue.record("Expected connectionFailed, got \(String(describing: error))")
+            return
+        }
+        #expect(error?.serverError == nil)
+        // The network error itself, which depends on the host: refused, or timed out behind a firewall.
+        let description = error?.localizedDescription ?? ""
+        #expect(description.hasPrefix("Database connection failed: ") && !description.contains("PSQLError"), "\(description)")
+        #expect(waited < .seconds(10), "Waited \(waited)")
+    }
+
     @Test("The outer repository inside a transaction on a pool of one joins the transaction")
     func outerRepoInsideTransaction() async throws {
         let spectro = try Spectro(configuration: DatabaseConfiguration(

@@ -11,6 +11,7 @@
 
 ### Changed
 
+- A statement that cannot get a connection because the server cannot be reached with the configuration throws `SpectroError.connectionFailed` with the reason, such as `database "app_dev" does not exist`, a refused password, or the network error, and its description says it. Since 4.0.0 such a statement waited the whole `connectionAcquireTimeout` and threw `connectionPoolExhausted`, which did not say why. Until the pool has handed out its first connection the reason is found after one second, so a wrong host, database, or password fails then and not after 10 seconds. `connectionPoolExhausted` now means that the server answers and the pool stayed busy.
 - `spectro migrate` in a Swift project builds the executable with `swift build`, hiding SwiftPM's output unless the build fails, then runs it directly instead of through `swift run`, which printed SwiftPM's build progress before every command. A build that takes more than two seconds shows `Building <product>` on standard error; a failed build prints SwiftPM's output, compiler errors included, and exits with its status.
 
 ## 4.0.0 — 2026-12-09

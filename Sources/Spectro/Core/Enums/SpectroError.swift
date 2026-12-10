@@ -64,7 +64,7 @@ extension SpectroError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .connectionFailed(let error):
-            return "Database connection failed: \(error.localizedDescription)"
+            return "Database connection failed: \(connectionFailureReason(error))"
         case .connectionPoolExhausted:
             return "Database connection pool exhausted"
         case .invalidConnectionConfiguration(let message):
