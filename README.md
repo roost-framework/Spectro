@@ -71,19 +71,19 @@ Browse guides and searchable API reference in the [documentation for the latest 
 Add to your `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/roost-framework/Spectro.git", from: "4.0.0")
+.package(url: "https://github.com/roost-framework/Spectro.git", from: "4.1.0")
 ```
 
 The `CLI`, `RichTerminal`, and `Migrations` traits, on by default, bring the dependencies of the `spectro` command (ArgumentParser, plus Noora for colors, spinners, prompts, and tables) and `SpectroMigrations`. If you only use SpectroKit, disable them so SwiftPM never fetches ArgumentParser or Noora:
 
 ```swift
-.package(url: "https://github.com/roost-framework/Spectro.git", from: "4.0.0", traits: [])
+.package(url: "https://github.com/roost-framework/Spectro.git", from: "4.1.0", traits: [])
 ```
 
 To build the `spectro` command from your dependencies without Noora, as Roost does for `roost spectro`, enable only `CLI`; the command then prints plain text:
 
 ```swift
-.package(url: "https://github.com/roost-framework/Spectro.git", from: "4.0.0", traits: ["CLI"])
+.package(url: "https://github.com/roost-framework/Spectro.git", from: "4.1.0", traits: ["CLI"])
 ```
 
 Then add `"SpectroKit"` to your target's dependencies:
@@ -102,13 +102,13 @@ Then add `"SpectroKit"` to your target's dependencies:
 The `spectro` CLI is distributed via [Mint](https://github.com/yonaskolb/Mint):
 
 ```bash
-mint install roost-framework/Spectro@4.0.0
+mint install roost-framework/Spectro@4.1.0
 ```
 
 Pin a version in your `Mintfile`:
 
 ```
-roost-framework/Spectro@4.0.0
+roost-framework/Spectro@4.1.0
 ```
 
 Applications updating from 3.x should read the [4.0 upgrade guide](docs/UPGRADING-4.0.md) and the [release notes](CHANGELOG.md). Those updating from 2.x should follow the [3.0 upgrade guide](docs/UPGRADING-3.0.md) first. Those updating from an earlier release should also follow the [2.1 upgrade guide](docs/UPGRADING-2.1.md), and from 1.x the [2.0 upgrade guide](docs/UPGRADING-2.0.md).
@@ -220,7 +220,7 @@ When upgrading to 2.6.0, add `changesetFailed` to any exhaustive switch over `Sp
 
 When upgrading to 3.0.0, give `@Column` properties a `DatabaseValue` type; properties of other types were silently neither stored nor decoded. Add `staleRecord` to exhaustive switches over `SpectroError`, `custom` to those over `FieldType`, and the new column types to those over `MigrationColumnType`. Call `SchemaMapper.extractData` with `try`. A non-NULL value a field cannot decode, such as an unknown enum label, now throws `SpectroError.resultDecodingFailed` instead of leaving the field's default.
 
-When upgrading to 4.0.0, follow the [4.0 upgrade guide](docs/UPGRADING-4.0.md). The changes most likely to need an edit: statements through the outer repository inside `transaction` now join it, aggregates return the column's type, a `@BelongsTo` without `foreignKey:` finds its key by the relationship's name, and changeset inserts write declared defaults and timestamps.
+When upgrading to 4.1.0, follow the [4.0 upgrade guide](docs/UPGRADING-4.0.md). The changes most likely to need an edit: statements through the outer repository inside `transaction` now join it, aggregates return the column's type, a `@BelongsTo` without `foreignKey:` finds its key by the relationship's name, and changeset inserts write declared defaults and timestamps.
 
 ### Generic primary keys
 
