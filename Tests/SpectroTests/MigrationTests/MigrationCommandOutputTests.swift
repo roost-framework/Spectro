@@ -79,6 +79,8 @@ extension DatabaseIntegrationTests {
                 await db.shutdown()
                 let status = try decode(await command(["status"], environment: [MigrationStreamLine.formatVariable: "json"]).lines)
                 #expect(status.first == .begin(protocol: 1, command: "status"))
+                // The summary counts the migration lines, and only a status that succeeded has one.
+                if case .summary("status", status.count - 2, _)? = status.last {} else { Issue.record("Unexpected \(String(describing: status.last))") }
                 let mine = status.filter {
                     if case .migration(let id, _, _, _) = $0 { return id.contains("_command_output_") }
                     return false

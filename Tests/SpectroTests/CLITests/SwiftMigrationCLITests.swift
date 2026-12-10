@@ -347,13 +347,22 @@ struct SwiftMigrationCLITests {
         let status = [#"{"type":"begin","protocol":1,"command":"status"}"#,
                       #"{"type":"migration","id":"1700000000_create_users","status":"completed","registered":true,"appliedAt":"2026-12-09T10:00:00.000Z"}"#,
                       #"{"type":"migration","id":"1700000001_add_email","status":"pending","registered":true}"#,
-                      #"{"type":"migration","id":"1690000000_old","status":"completed","registered":false}"#].joined(separator: "\n")
+                      #"{"type":"migration","id":"1690000000_old","status":"completed","registered":false}"#,
+                      #"{"type":"summary","command":"status","count":3,"durationMs":9}"#].joined(separator: "\n")
         let table = try await runInTerminal(["migrate", "status"], at: root, env: terminalEnv(root, bin: bin, ["SPECTRO_STUB_JSON": status]))
         #expect(table.code == 0)
         for text in ["Version", "1700000000_create_users", "create_users", "Completed", "Pending",
                      "missing from this artifact", "3 total: 2 applied, 1 pending, 0 failed"] {
             #expect(table.output.contains(text), "\(text) in \(table.output)")
         }
+
+        // A status that failed, as when the database cannot be reached, ends without a summary.
+        let failed = try await runInTerminal(["migrate", "status"], at: root, env: terminalEnv(root, bin: bin, [
+            "SPECTRO_STUB_JSON": #"{"type":"begin","protocol":1,"command":"status"}"#,
+            "SPECTRO_STUB_STDERR": "Error: Database connection failed", "SPECTRO_STUB_EXIT": "1"]))
+        #expect(failed.code == 1)
+        #expect(!failed.output.contains("No migrations") && !failed.output.contains("Version"), "\(failed.output)")
+        #expect(failed.errors == "Error: Database connection failed\n")
     }
 
     @Test("On a terminal, text from an older executable, text before begin, and bad lines pass through", arguments: [

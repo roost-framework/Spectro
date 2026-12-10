@@ -35,14 +35,13 @@ enum MigrationStreamRenderer {
     static func render(_ chunks: AsyncStream<Data>) async {
         let noora = SpectroUI.child
         let feed = Feed(chunks)
-        var command = ""
         var rows: [Row] = []
         while let item = await feed.next() {
             switch item {
             case .text(let data):
                 FileHandle.standardOutput.write(data)
-            case .line(.begin(_, let name)):
-                command = name
+            case .line(.begin):
+                break
             case .line(.started(let id, let direction)):
                 let (doing, done) = direction == .up ? ("Applying", "Applied") : ("Rolling back", "Rolled back")
                 var held: [MigrationStreamReader.Item] = []
@@ -60,6 +59,9 @@ enum MigrationStreamRenderer {
                 feed.pushBack(held)
             case .line(.finished):
                 break
+            // Only a run that succeeded ends with a summary: a status that failed draws no table.
+            case .line(.summary("status", _, _)):
+                drawStatus(rows, with: noora)
             case .line(.summary(let name, let count, let milliseconds)):
                 let up = name == "up"
                 if count == 0 {
@@ -72,7 +74,6 @@ enum MigrationStreamRenderer {
                 rows.append(Row(id: id, status: status, registered: registered))
             }
         }
-        if command == "status" { drawStatus(rows, with: noora) }
     }
 
     private static func drawStatus(_ rows: [Row], with noora: Noora) {

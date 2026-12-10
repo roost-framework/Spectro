@@ -118,9 +118,9 @@ public enum MigrationCommand {
             let connection = try DatabaseConnection(configuration: config)
             let runner = MigrationRunner(connection: connection, sources: sources)
             do {
+                let clock = ContinuousClock()
+                let start = clock.now
                 if command is Up || command is Down {
-                    let clock = ContinuousClock()
-                    let start = clock.now
                     let isUp = command is Up
                     let verb = isUp ? "Applied" : "Rolled back"
                     let report: @Sendable (MigrationEvent) -> Void = { event in
@@ -164,6 +164,8 @@ public enum MigrationCommand {
                             emit(.migration(id: record.version, status: record.status, registered: false,
                                             appliedAt: record.status == .completed ? record.appliedAt : nil))
                         }
+                        emit(.summary(command: name, count: catalog.count + missing.count,
+                                      durationMs: milliseconds(clock.now - start)))
                     } else {
                         let rows = catalog.map { [$0.version, byVersion[$0.version]?.status.rawValue ?? "pending"] }
                             + missing.map { [$0.version, $0.status.rawValue, "missing from this artifact"] }

@@ -69,7 +69,7 @@ ID                               STATUS
 
 With nothing to do, `up` prints `No pending migrations.` and `down` prints `No migrations to roll back.` Errors go to standard error.
 
-For another program, `--format json` on `up`, `down`, and `status`, or `SPECTRO_MIGRATION_FORMAT=json` when the option is absent, writes JSON Lines instead: a `begin` line, then `started` and `finished` lines per migration and a `summary`, or one `migration` line per ID for `status`. ``/SpectroCommon/MigrationStreamLine`` decodes each line and documents its fields. With the rich terminal on a terminal, `spectro migrate` asks for this stream and draws it; elsewhere it passes the text through, without SwiftPM's build output.
+For another program, `--format json` on `up`, `down`, and `status`, or `SPECTRO_MIGRATION_FORMAT=json` when the option is absent, writes JSON Lines instead: a `begin` line, then `started` and `finished` lines per migration, or one `migration` line per ID for `status`, then a `summary` when the run succeeded. ``/SpectroCommon/MigrationStreamLine`` decodes each line and documents its fields. With the rich terminal on a terminal, `spectro migrate` asks for this stream and draws it; elsewhere it passes the text through, without SwiftPM's build output.
 
 In your own program, ``/Spectro/MigrationRunner/runMigrations(onEvent:)`` and ``/Spectro/MigrationRunner/runRollback(steps:onEvent:)`` report each ``/SpectroCommon/MigrationEvent`` as it happens and return a ``/SpectroCommon/MigrationOutcome`` per migration run.
 

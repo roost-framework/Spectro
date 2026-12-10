@@ -323,7 +323,7 @@ Every line has a `type`. Protocol 1 has these lines, with fields in this order:
 | `begin` | `protocol` (1), `command` (`up`, `down`, or `status`) | First, before any work |
 | `started` | `id`, `direction` (`up` or `down`) | Before a migration runs |
 | `finished` | `id`, `direction`, `durationMs` (integer) | After it and its ledger update commit |
-| `summary` | `command`, `count` (migrations run, possibly 0), `durationMs` | Last line of a successful `up` or `down` |
+| `summary` | `command`, `count` (migrations run, possibly 0; for `status`, the `migration` lines written), `durationMs` | Last line of a successful run |
 | `migration` | `id`, `status` (`pending`, `completed`, or `failed`), `registered` (false for an applied ID missing from the executable), `appliedAt` (ISO 8601, only for completed) | `status`: registered IDs in order, then missing ones |
 
 ~~~text
@@ -333,7 +333,7 @@ Every line has a `type`. Protocol 1 has these lines, with fields in this order:
 {"type":"summary","command":"up","count":1,"durationMs":27}
 ~~~
 
-A failed run ends after the `started` line of the migration that failed, without a `summary`, and exits non-zero. Readers should tell the stream from text by its first line, which is a `begin` object; ignore lines whose `type` they do not know and fields they do not know; and treat a later `protocol` as text. In Swift, decode a line with `MigrationStreamLine(jsonLine:)` from `SpectroCommon`, which depends on nothing but Foundation.
+A failed run exits non-zero and ends without a `summary`: after the `started` line of the migration that failed, or right after `begin` when the database cannot be reached. A `status` stream without a `summary` is not a list of no migrations. Readers should tell the stream from text by its first line, which is a `begin` object; ignore lines whose `type` they do not know and fields they do not know; and treat a later `protocol` as text. In Swift, decode a line with `MigrationStreamLine(jsonLine:)` from `SpectroCommon`, which depends on nothing but Foundation.
 
 The executable loads configuration only for database commands:
 

@@ -25,7 +25,8 @@ public enum MigrationStreamLine: Sendable, Hashable, Codable {
     /// `{"type":"finished","id":"…","direction":"up","durationMs":12}`: a migration committed.
     case finished(id: String, direction: MigrationDirection, durationMs: Int)
     /// `{"type":"summary","command":"up","count":2,"durationMs":25}`: the last line of a
-    /// successful `up` or `down`; `count` is zero when there was nothing to do.
+    /// successful run, so a stream without it is one that failed. `count` is the migrations
+    /// run, zero when there was nothing to do; for `status`, the `migration` lines written.
     case summary(command: String, count: Int, durationMs: Int)
     /// `{"type":"migration","id":"…","status":"completed","registered":true,"appliedAt":"…"}`:
     /// one line per migration in `status`, registered ones first in ID order, then applied
