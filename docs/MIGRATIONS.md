@@ -285,6 +285,56 @@ Without the installed CLI, use `swift run MyAppMigrations` followed by the same 
 
 **Omitting --step rolls back all completed migrations.** Zero is a no-op; negative values are rejected. Rollback preflights the selected applied IDs before executing anything. Missing history never causes an older migration to be rolled back instead.
 
+### Output
+
+The executable prints plain text, one line per migration, with no colours or cursor movement:
+
+~~~text
+$ MyAppMigrations up
+Applied 1700000000_create_legacy_items (3 ms)
+Applied 1700000001_create_fixture_users (2 ms)
+Applied 1700000002_add_legacy_priority (1 ms)
+Applied 3 migrations in 40 ms.
+$ MyAppMigrations up
+No pending migrations.
+$ MyAppMigrations status
+ID                               STATUS
+1700000000_create_legacy_items   completed
+1700000001_create_fixture_users  completed
+1700000002_add_legacy_priority   completed
+1690000000_dropped_feature       completed  missing from this artifact
+$ MyAppMigrations down --step 1
+Rolled back 1700000002_add_legacy_priority (3 ms)
+Rolled back 1 migration in 28 ms.
+~~~
+
+Each line is written as its migration commits, so a failed run shows what committed before the error, which goes to standard error. `down` with nothing to do prints `No migrations to roll back.`
+
+`spectro migrate` builds the executable with `swift build`, hiding SwiftPM's output unless the build fails, then runs it. A build that takes more than two seconds shows `Building MyAppMigrations` on standard error. With the rich terminal (the default `RichTerminal` trait) and standard output on a terminal, `up`, `down`, and `status` ask the executable for its JSON stream and draw it as the SQL-file commands do: a spinner per migration, a summary, and a status table. Otherwise, for example in a pipe or CI log, the executable's text passes through unchanged. The executable's standard error is written after it exits when its output is drawn, and as it comes otherwise.
+
+### Machine-readable output
+
+`--format json` on `up`, `down`, and `status`, or `SPECTRO_MIGRATION_FORMAT=json` in the environment when the option is absent, switches standard output to [JSON Lines](https://jsonlines.org): one JSON object per line and nothing else. The option wins over the variable; an unknown variable value means text. Errors still go to standard error, and the exit status is the same as in text mode. `plan` and help stay text. Tools should set the variable rather than pass the option: an executable built against Spectro before 4.1 ignores the variable and prints text, while it rejects the option.
+
+Every line has a `type`. Protocol 1 has these lines, with fields in this order:
+
+| `type` | Fields | Written |
+|---|---|---|
+| `begin` | `protocol` (1), `command` (`up`, `down`, or `status`) | First, before any work |
+| `started` | `id`, `direction` (`up` or `down`) | Before a migration runs |
+| `finished` | `id`, `direction`, `durationMs` (integer) | After it and its ledger update commit |
+| `summary` | `command`, `count` (migrations run, possibly 0), `durationMs` | Last line of a successful `up` or `down` |
+| `migration` | `id`, `status` (`pending`, `completed`, or `failed`), `registered` (false for an applied ID missing from the executable), `appliedAt` (ISO 8601, only for completed) | `status`: registered IDs in order, then missing ones |
+
+~~~text
+{"type":"begin","protocol":1,"command":"up"}
+{"type":"started","id":"1700000002_add_legacy_priority","direction":"up"}
+{"type":"finished","id":"1700000002_add_legacy_priority","direction":"up","durationMs":2}
+{"type":"summary","command":"up","count":1,"durationMs":27}
+~~~
+
+A failed run ends after the `started` line of the migration that failed, without a `summary`, and exits non-zero. Readers should tell the stream from text by its first line, which is a `begin` object; ignore lines whose `type` they do not know and fields they do not know; and treat a later `protocol` as text. In Swift, decode a line with `MigrationStreamLine(jsonLine:)` from `SpectroCommon`, which depends on nothing but Foundation.
+
 The executable loads configuration only for database commands:
 
 | Setting | Behavior |
@@ -317,7 +367,7 @@ await MigrationCommand.main(
 )
 ~~~
 
-Import Spectro when referring to DatabaseConfiguration. The provider runs lazily, and credential flags preserve its other settings. It owns its environment policy; use the default provider for the strict DB_PORT validation described above. MigrationCommand.run(arguments:migrations:configuration:) returns an exit code for embedding or tests without exiting the host process.
+Import Spectro when referring to DatabaseConfiguration. The provider runs lazily, and credential flags preserve its other settings. It owns its environment policy; use the default provider for the strict DB_PORT validation described above. MigrationCommand.run(arguments:migrations:configuration:) returns an exit code for embedding or tests without exiting the host process. To draw progress inside your own program instead of parsing output, call `MigrationRunner.runMigrations(onEvent:)` or `runRollback(steps:onEvent:)`: the callback receives `MigrationEvent.started` and `.finished` as each migration runs, and the call returns the `MigrationOutcome` of each migration it ran.
 
 ## Adopt existing SQL
 

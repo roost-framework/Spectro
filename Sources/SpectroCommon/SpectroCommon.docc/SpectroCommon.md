@@ -24,6 +24,13 @@ This module provides the values that connect migration authoring to execution. I
 - ``MigrationRecord``
 - ``MigrationStatus``
 
+### Report migration progress
+
+- ``MigrationEvent``
+- ``MigrationOutcome``
+- ``MigrationDirection``
+- ``MigrationStreamLine``
+
 ### Handle errors
 
 - ``MigrationPlanningError``

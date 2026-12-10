@@ -44,11 +44,40 @@ public enum MigrationCommand {
     /// - Returns: Zero on success, or a nonzero command exit status.
     public static func run(arguments: [String], migrations: MigrationRegistry,
                            configuration: (@Sendable () throws -> DatabaseConfiguration)? = nil) async -> Int32 {
+        await run(arguments: arguments, migrations: migrations, configuration: configuration, output: writeLine)
+    }
+
+    /// Writes one line to standard output at once, so progress shows through a pipe too.
+    private static let writeLine: @Sendable (String) -> Void = { line in
+        print(line)
+        // Flush every C stream: naming `stdout` is not concurrency-safe on Linux.
+        fflush(nil)
+    }
+
+    /// Runs a command, writing its regular output line by line to `output`; errors still go to standard error.
+    internal static func run(arguments: [String], migrations: MigrationRegistry,
+                             configuration: (@Sendable () throws -> DatabaseConfiguration)?,
+                             environment: [String: String] = ProcessInfo.processInfo.environment,
+                             output: @escaping @Sendable (String) -> Void) async -> Int32 {
+        let print = output
         if arguments.isEmpty { print(Root.helpMessage()); return 0 }
         do {
             let command = try Root.parseAsRoot(arguments)
-            if let down = command as? Down, down.step == 0 { return 0 }
             if command is Root { print(Root.helpMessage()); return 0 }
+            // JSON Lines start before any work, so a reader can tell the stream from text.
+            let selected: OutputFormat? = (command as? Up)?.format ?? (command as? Down)?.format ?? (command as? Status)?.format
+            let json: Bool
+            if command is Up || command is Down || command is Status {
+                json = (selected ?? environment[MigrationStreamLine.formatVariable].flatMap(OutputFormat.init(rawValue:)) ?? .text) == .json
+            } else { json = false }
+            let name = command is Up ? "up" : command is Down ? "down" : "status"
+            let emit: @Sendable (MigrationStreamLine) -> Void = { print($0.jsonLine()) }
+            if json { emit(.begin(protocol: MigrationStreamLine.protocolVersion, command: name)) }
+            if let down = command as? Down, down.step == 0 {
+                if json { emit(.summary(command: "down", count: 0, durationMs: 0)) }
+                else { print("No migrations to roll back.") }
+                return 0
+            }
             if !(command is Up || command is Down || command is Status || command is Plan) {
                 var help = command
                 try help.run()
@@ -85,25 +114,62 @@ public enum MigrationCommand {
             else if let down = command as? Down { credentials = down.credentials }
             else if let status = command as? Status { credentials = status.credentials }
             else { throw ValidationError("Unknown migration command.") }
-            let config = try credentials.resolve(environment: ProcessInfo.processInfo.environment, custom: configuration?())
+            let config = try credentials.resolve(environment: environment, custom: configuration?())
             let connection = try DatabaseConnection(configuration: config)
             let runner = MigrationRunner(connection: connection, sources: sources)
             do {
-                if command is Up {
-                    try await runner.runMigrations()
-                    print("Migrations applied.")
-                } else if let down = command as? Down {
-                    try await runner.runRollback(steps: down.step)
-                    print("Rollback complete.")
+                if command is Up || command is Down {
+                    let clock = ContinuousClock()
+                    let start = clock.now
+                    let isUp = command is Up
+                    let verb = isUp ? "Applied" : "Rolled back"
+                    let report: @Sendable (MigrationEvent) -> Void = { event in
+                        switch event {
+                        case .started(let id, let direction):
+                            if json { emit(.started(id: id, direction: direction)) }
+                        case .finished(let outcome):
+                            if json {
+                                emit(.finished(id: outcome.id, direction: outcome.direction,
+                                               durationMs: milliseconds(outcome.duration)))
+                            } else {
+                                print("\(verb) \(outcome.id) (\(format(outcome.duration)))")
+                            }
+                        }
+                    }
+                    let outcomes = isUp
+                        ? try await runner.runMigrations(onEvent: report)
+                        : try await runner.runRollback(steps: (command as? Down)?.step, onEvent: report)
+                    let elapsed = clock.now - start
+                    if json {
+                        emit(.summary(command: name, count: outcomes.count, durationMs: milliseconds(elapsed)))
+                    } else if outcomes.isEmpty {
+                        print(isUp ? "No pending migrations." : "No migrations to roll back.")
+                    } else {
+                        let count = outcomes.count == 1 ? "1 migration" : "\(outcomes.count) migrations"
+                        print("\(verb) \(count) in \(format(elapsed)).")
+                    }
                 } else {
                     let records = try await runner.getMigrationStatus()
-                    let statuses = Dictionary(uniqueKeysWithValues: records.map { ($0.version, $0.status.rawValue) })
-                    for entry in catalog { print("\(entry.version)\t\(statuses[entry.version] ?? "pending")") }
+                    let byVersion = Dictionary(uniqueKeysWithValues: records.map { ($0.version, $0) })
                     let known = Set(catalog.map(\.version))
-                    for record in records where !known.contains(record.version) {
-                        print("\(record.version)\t\(record.status.rawValue)\tmissing from this artifact")
+                    let missing = records.filter { !known.contains($0.version) }
+                    if json {
+                        for entry in catalog {
+                            let record = byVersion[entry.version]
+                            let status = record?.status ?? .pending
+                            emit(.migration(id: entry.version, status: status, registered: true,
+                                            appliedAt: status == .completed ? record?.appliedAt : nil))
+                        }
+                        for record in missing {
+                            emit(.migration(id: record.version, status: record.status, registered: false,
+                                            appliedAt: record.status == .completed ? record.appliedAt : nil))
+                        }
+                    } else {
+                        let rows = catalog.map { [$0.version, byVersion[$0.version]?.status.rawValue ?? "pending"] }
+                            + missing.map { [$0.version, $0.status.rawValue, "missing from this artifact"] }
+                        if rows.isEmpty { print("No migrations registered or applied.") }
+                        else { for line in columns([["ID", "STATUS"]] + rows) { print(line) } }
                     }
-                    if records.isEmpty && catalog.isEmpty { print("No migrations registered or applied.") }
                 }
             } catch {
                 await connection.shutdown()
@@ -117,6 +183,30 @@ public enum MigrationCommand {
             if code == 0 { print(message) }
             else { FileHandle.standardError.write(Data((message + "\n").utf8)) }
             return code
+        }
+    }
+
+    /// Whole milliseconds, rounded down.
+    static func milliseconds(_ duration: Duration) -> Int {
+        let (seconds, attoseconds) = duration.components
+        return Int(seconds * 1000 + attoseconds / 1_000_000_000_000_000)
+    }
+
+    /// Formats a duration for one output line: whole milliseconds below a second, else tenths of seconds.
+    static func format(_ duration: Duration) -> String {
+        let milliseconds = milliseconds(duration)
+        if milliseconds < 1000 { return "\(milliseconds) ms" }
+        return String(format: "%.1f s", Double(milliseconds) / 1000)
+    }
+
+    /// Pads every cell but the last of each row to its column's width, two spaces apart.
+    static func columns(_ rows: [[String]]) -> [String] {
+        let count = rows.map(\.count).max() ?? 0
+        let widths = (0..<count).map { column in rows.map { column < $0.count ? $0[column].count : 0 }.max() ?? 0 }
+        return rows.map { row in
+            row.enumerated().map { index, cell in
+                index == row.count - 1 ? cell : cell.padding(toLength: widths[index], withPad: " ", startingAt: 0)
+            }.joined(separator: "  ")
         }
     }
 }
@@ -133,6 +223,9 @@ private struct Root: ParsableCommand {
             database are required unless supplied by credential options or the application's \
             configuration provider. .env files are not loaded automatically.
 
+            Up, down and status print one line per migration. With --format json, or \
+            SPECTRO_MIGRATION_FORMAT=json when the option is absent, they print JSON Lines instead.
+
             Deploy this executable with its SQL resource bundles and required runtime libraries. \
             Running the built artifact requires no Swift compiler, SwiftPM or installed spectro CLI.
             """,
@@ -147,6 +240,9 @@ private struct Up: ParsableCommand {
             Uses process environment or the application's configuration provider, plus credential options.
             """)
     @OptionGroup var credentials: MigrationCredentials
+    @Option(name: .long, help: ArgumentHelp("Output format: text, or json for JSON Lines.",
+        discussion: "Without this option, SPECTRO_MIGRATION_FORMAT selects the format; text is the default."))
+    var format: OutputFormat?
 }
 private struct Down: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "down",
@@ -159,6 +255,9 @@ private struct Down: ParsableCommand {
             """)
     @OptionGroup var credentials: MigrationCredentials
     @Option(name: .long, help: "Number to roll back. Zero does nothing; omitted means all.") var step: Int?
+    @Option(name: .long, help: ArgumentHelp("Output format: text, or json for JSON Lines.",
+        discussion: "Without this option, SPECTRO_MIGRATION_FORMAT selects the format; text is the default."))
+    var format: OutputFormat?
     mutating func validate() throws {
         if let step, step < 0 { throw ValidationError("--step cannot be negative.") }
     }
@@ -172,8 +271,12 @@ private struct Status: ParsableCommand {
             Use plan for a preview without a database connection.
             """)
     @OptionGroup var credentials: MigrationCredentials
+    @Option(name: .long, help: ArgumentHelp("Output format: text, or json for JSON Lines.",
+        discussion: "Without this option, SPECTRO_MIGRATION_FORMAT selects the format; text is the default."))
+    var format: OutputFormat?
 }
 private enum Direction: String, ExpressibleByArgument { case up, down }
+private enum OutputFormat: String, ExpressibleByArgument { case text, json }
 private struct Plan: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "plan",
         abstract: "Preview registered migrations without connecting to PostgreSQL.",

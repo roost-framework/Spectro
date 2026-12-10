@@ -49,6 +49,15 @@ struct MigrationCatalogTests {
     }
 }
 
+/// Collects events from a run's synchronous callback.
+// The lock guards every access to `events`, so sharing the log across tasks is safe.
+final class EventLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [MigrationEvent] = []
+    var all: [MigrationEvent] { lock.withLock { events } }
+    var record: @Sendable (MigrationEvent) -> Void { { event in self.lock.withLock { self.events.append(event) } } }
+}
+
 extension DatabaseIntegrationTests {
     @Suite("Prepared migration execution")
     struct MigrationRunnerTests {
@@ -155,6 +164,62 @@ extension DatabaseIntegrationTests {
             }
         }
 
+
+        @Test("Runs return what they did and report each migration as it starts and finishes")
+        func outcomesAndEvents() async throws {
+            try await withFixture { f in
+                let a = f.migration(0, up: "SELECT pg_sleep(0.05); CREATE TABLE \(f.a) (id INT)", down: .sql("DROP TABLE \(f.a)"))
+                let b = f.migration(1, up: "CREATE TABLE \(f.b) (id INT)", down: .sql("DROP TABLE \(f.b)"))
+                let runner = f.runner([a, b])
+                let events = EventLog()
+                let applied = try await runner.runMigrations(onEvent: events.record)
+                #expect(applied.map(\.id) == [a.version, b.version])
+                #expect(applied.allSatisfy { $0.direction == .up })
+                #expect(applied[0].duration >= .milliseconds(50))
+                #expect(events.all == [
+                    .started(id: a.version, direction: .up), .finished(applied[0]),
+                    .started(id: b.version, direction: .up), .finished(applied[1]),
+                ])
+
+                let idle = EventLog()
+                #expect(try await runner.runMigrations(onEvent: idle.record).isEmpty)
+                #expect(idle.all.isEmpty)
+
+                let rollbackEvents = EventLog()
+                let newest = try await runner.runRollback(steps: 1, onEvent: rollbackEvents.record)
+                #expect(newest.map(\.id) == [b.version])
+                #expect(newest.map(\.direction) == [.down])
+                #expect(rollbackEvents.all == [.started(id: b.version, direction: .down), .finished(newest[0])])
+                #expect(try await !f.exists(f.b))
+                let rest = try await runner.runRollback(onEvent: { _ in })
+                #expect(rest.map(\.id) == [a.version])
+                #expect(try await runner.runRollback(onEvent: { _ in }).isEmpty)
+                #expect(try await runner.runRollback(steps: 0, onEvent: { _ in }).isEmpty)
+            }
+        }
+
+        @Test("A failed run throws after reporting the migrations that committed")
+        func failedRunEvents() async throws {
+            try await withFixture { f in
+                let a = f.migration(0, up: "CREATE TABLE \(f.a) (id INT)", down: .sql("DROP TABLE \(f.a)"))
+                let b = f.migration(1, up: "SELECT 1/0", down: .sql("SELECT 1"))
+                let events = EventLog()
+                await #expect(throws: SpectroError.self) {
+                    try await f.runner([a, b]).runMigrations(onEvent: events.record)
+                }
+                guard case .finished(let first)? = events.all.dropFirst().first else {
+                    Issue.record("Expected the first migration to finish: \(events.all)")
+                    return
+                }
+                #expect(first.id == a.version)
+                #expect(events.all == [.started(id: a.version, direction: .up), .finished(first),
+                                       .started(id: b.version, direction: .up)])
+                #expect(try await f.exists(f.a))
+                let statuses = try await f.runner([]).getMigrationStatus()
+                #expect(statuses.first { $0.version == a.version }?.status == .completed)
+                #expect(statuses.first { $0.version == b.version } == nil)
+            }
+        }
 
         @Test("Zero rollback does not load or execute a catalog")
         func zeroRollback() async throws {

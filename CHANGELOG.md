@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `MigrationRunner.runMigrations(onEvent:)` and `runRollback(steps:onEvent:)` report a `MigrationEvent` when each migration starts and when it commits, and return a `MigrationOutcome`, with its ID, direction, and duration, for each migration run; the list is empty when there was nothing to do. A failed run throws as before, after reporting the migrations that committed. `runMigrations()` and `runRollback(steps:)` are unchanged.
+- The migration executable's `up` and `down` print each migration as it commits, with its duration, then a summary, or say that there was nothing to do; they printed only "Migrations applied." or "Rollback complete.". `status` prints aligned columns under an `ID  STATUS` header instead of tab-separated lines.
+- `--format json` on the executable's `up`, `down`, and `status`, or `SPECTRO_MIGRATION_FORMAT=json` when the option is absent, writes JSON Lines for other programs: a `begin` line, then `started`, `finished`, and `summary` lines, or a `migration` line per ID. `MigrationStreamLine` in `SpectroCommon` encodes and decodes them; [the guide](docs/MIGRATIONS.md#machine-readable-output) documents protocol 1.
+- With the rich terminal and standard output on a terminal, `spectro migrate up`, `down`, and `status` in a Swift project draw the executable's JSON stream as the SQL-file commands look: a spinner per migration, a summary, and a status table. Output that is not the stream, as from an executable built against an older Spectro, passes through unchanged.
+
+### Changed
+
+- `spectro migrate` in a Swift project builds the executable with `swift build`, hiding SwiftPM's output unless the build fails, then runs it directly instead of through `swift run`, which printed SwiftPM's build progress before every command. A build that takes more than two seconds shows `Building <product>` on standard error; a failed build prints SwiftPM's output, compiler errors included, and exits with its status.
+
 ## 4.0.0 — 2026-12-09
 
 Spectro 4.0 fixes what a review of 3.0.0 found: places where the library returned a wrong result without an error where Ecto raises, and the connection pool, now PostgresNIO's `PostgresClient`. Entries marked **Changed** alter behaviour or break source; the [4.0 upgrade guide](docs/UPGRADING-4.0.md) covers each of them.

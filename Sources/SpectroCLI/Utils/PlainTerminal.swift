@@ -53,6 +53,9 @@ enum TableCellStyle: Sendable {
 typealias StyledTableRow = [TableCellStyle]
 
 struct PlainTerminal: Sendable {
+    /// Writes progress steps to standard error instead of standard output.
+    var progressToStandardError = false
+
     func success(_ alert: Alert) { show("✓", alert) }
     func info(_ alert: Alert) { show("•", alert) }
     func warning(_ alert: Alert) { show("!", alert) }
@@ -60,14 +63,14 @@ struct PlainTerminal: Sendable {
 
     func progressStep(message: String, successMessage: String?, errorMessage: String?, showSpinner: Bool,
                       task: ((String) -> Void) async throws -> Void) async throws {
-        print("\(message)…")
+        write("\(message)…\n", error: progressToStandardError)
         do {
-            try await task { print("  \($0)") }
+            try await task { write("  \($0)\n", error: progressToStandardError) }
         } catch {
             if let errorMessage { write("✗ \(errorMessage)\n", error: true) }
             throw error
         }
-        if let successMessage { print("✓ \(successMessage)") }
+        if let successMessage { write("✓ \(successMessage)\n", error: progressToStandardError) }
     }
 
     func yesOrNoChoicePrompt(title: TerminalText? = nil, question: TerminalText, defaultAnswer: Bool) -> Bool {

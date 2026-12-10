@@ -28,6 +28,12 @@ def run(command, *, env=None, cwd=None, expected=0, timeout=60):
     return result
 
 
+def fake_swift(artifact):
+    """A `swift` whose build is a no-op and whose bin path is the copied artifact, so the launcher runs it."""
+    return ('#!/bin/sh\ncase "$*" in\n  *--show-bin-path*) printf "%s\\n" ' + shlex.quote(str(artifact)) +
+            ' ;;\nesac\nexit 0\n')
+
+
 def build(command, log):
     with log.open("w") as output:
         result = subprocess.run(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, timeout=900)
@@ -154,8 +160,7 @@ def main():
                     "formatVersion": 1, "migrations": {"product": product, "sourceDirectory": "Sources/" + product}
                 }))
                 # The launcher selects the project's runtime; both executables use the public library.
-                (project / "swift").write_text('#!/bin/sh\nproduct="$4"\nshift 4\nexec ' +
-                    shlex.quote(str(artifact)) + '/"$product" "$@"\n')
+                (project / "swift").write_text(fake_swift(artifact))
                 (project / "swift").chmod(0o755)
                 offline_env = {k: v for k, v in env.items() if not k.startswith("DB_")}
                 offline_env["PATH"] = str(project)
@@ -223,7 +228,7 @@ def main():
                 project.mkdir()
                 (project / "Package.swift").write_text("// launcher fixture")
                 (project / ".spectro.json").write_text('{"formatVersion":1,"migrations":{"product":"SlowMigrations","sourceDirectory":"Sources/SlowMigrations"}}')
-                (project / "swift").write_text("#!/bin/sh\nshift 4\nexec " + shlex.quote(str(artifact / "SlowMigrations")) + ' "$@"\n')
+                (project / "swift").write_text(fake_swift(artifact))
                 (project / "swift").chmod(0o755)
                 command = [str(cli), "migrate", "up"]
                 child_env["PATH"] = str(project)

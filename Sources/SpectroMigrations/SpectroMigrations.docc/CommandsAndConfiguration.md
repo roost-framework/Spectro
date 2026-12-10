@@ -51,6 +51,28 @@ spectro migrate plan --migration 1791129600_create_users --direction down
 
 **Without `--step`, `down` rolls back all completed migrations.** `--step 1` selects the latest; `--step 0` exits without loading database configuration. Negative values are rejected.
 
+### Read the output
+
+The executable prints plain text, one line per migration as it commits, then a summary:
+
+```text
+$ MyAppMigrations up
+Applied 1700000000_create_legacy_items (3 ms)
+Applied 1700000001_create_fixture_users (2 ms)
+Applied 2 migrations in 31 ms.
+$ MyAppMigrations status
+ID                               STATUS
+1700000000_create_legacy_items   completed
+1700000001_create_fixture_users  completed
+1690000000_dropped_feature       completed  missing from this artifact
+```
+
+With nothing to do, `up` prints `No pending migrations.` and `down` prints `No migrations to roll back.` Errors go to standard error.
+
+For another program, `--format json` on `up`, `down`, and `status`, or `SPECTRO_MIGRATION_FORMAT=json` when the option is absent, writes JSON Lines instead: a `begin` line, then `started` and `finished` lines per migration and a `summary`, or one `migration` line per ID for `status`. ``/SpectroCommon/MigrationStreamLine`` decodes each line and documents its fields. With the rich terminal on a terminal, `spectro migrate` asks for this stream and draws it; elsewhere it passes the text through, without SwiftPM's build output.
+
+In your own program, ``/Spectro/MigrationRunner/runMigrations(onEvent:)`` and ``/Spectro/MigrationRunner/runRollback(steps:onEvent:)`` report each ``/SpectroCommon/MigrationEvent`` as it happens and return a ``/SpectroCommon/MigrationOutcome`` per migration run.
+
 ### Configure the executable
 
 The default provider reads process environment. Credential options override their corresponding environment values:

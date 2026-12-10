@@ -102,7 +102,20 @@ public final class MigrationRunner: Sendable {
 
     /// Applies pending migrations in ascending full-ID order under the session lock.
     public func runMigrations() async throws {
+        try await runMigrations(onEvent: { _ in })
+    }
+
+    /// Applies pending migrations like ``runMigrations()``, reporting each one as it runs.
+    ///
+    /// `onEvent` is called on the migration task, synchronously, before each migration
+    /// starts and after it commits; keep it short. When a migration fails, the error is
+    /// thrown as from ``runMigrations()``: earlier migrations stay committed and have
+    /// already been reported as finished.
+    /// - Returns: The migrations applied, in order; empty when none was pending.
+    @discardableResult
+    public func runMigrations(onEvent: @Sendable (MigrationEvent) -> Void) async throws -> [MigrationOutcome] {
         try await withLockedSession { session in
+            var outcomes: [MigrationOutcome] = []
             // Legacy files are still loaded only when selected, preserving the 2.0 API.
             let catalog = try self.legacyDirectory == nil ? MigrationCatalog.load(sources: self.sources) : []
             try await self.ensureMigrationTableExists(using: session)
@@ -114,13 +127,16 @@ public final class MigrationRunner: Sendable {
                 }
                 for file in pending {
                     let migration = try MigrationCatalog.loadSQLFile(file)
-                    try await self.apply(migration, sql: migration.upSQL, status: .completed, using: session)
+                    outcomes.append(try await self.apply(migration, sql: migration.upSQL, direction: .up,
+                                                         using: session, onEvent: onEvent))
                 }
             } else {
                 for migration in catalog where statuses[migration.version] == nil || statuses[migration.version] == .pending {
-                    try await self.apply(migration, sql: migration.upSQL, status: .completed, using: session)
+                    outcomes.append(try await self.apply(migration, sql: migration.upSQL, direction: .up,
+                                                         using: session, onEvent: onEvent))
                 }
             }
+            return outcomes
         }
     }
 
@@ -130,11 +146,25 @@ public final class MigrationRunner: Sendable {
     /// execution. `nil` selects all completed migrations; zero is a no-op and
     /// negative values are invalid. Schema rollback does not restore deleted rows.
     public func runRollback(steps: Int? = nil) async throws {
+        try await runRollback(steps: steps, onEvent: { _ in })
+    }
+
+    /// Rolls back like ``runRollback(steps:)``, reporting each migration as it runs.
+    ///
+    /// `onEvent` is called on the migration task, synchronously, before each rollback
+    /// starts and after it commits; keep it short. Preflight failures throw before any
+    /// event. When a rollback fails, the error is thrown as from ``runRollback(steps:)``:
+    /// earlier rollbacks stay committed and have already been reported as finished.
+    /// - Returns: The migrations rolled back, newest first; empty when there was nothing to do.
+    @discardableResult
+    public func runRollback(steps: Int? = nil,
+                            onEvent: @Sendable (MigrationEvent) -> Void) async throws -> [MigrationOutcome] {
         guard steps == nil || steps! >= 0 else {
             throw SpectroError.invalidParameter(name: "steps", value: String(steps!), reason: "Must be nonnegative")
         }
-        if legacyDirectory == nil && steps == 0 { return }
-        try await withLockedSession { session in
+        if legacyDirectory == nil && steps == 0 { return [] }
+        return try await withLockedSession { session in
+            var outcomes: [MigrationOutcome] = []
             let catalog = try self.legacyDirectory == nil ? MigrationCatalog.load(sources: self.sources) : []
             try await self.ensureMigrationTableExists(using: session)
             let records = try await self.getMigrationStatus(using: session)
@@ -145,7 +175,8 @@ public final class MigrationRunner: Sendable {
                 for file in files.suffix(steps ?? files.count).reversed() {
                     let migration = try MigrationCatalog.loadSQLFile(file)
                     if case .sql(let sql) = migration.rollback {
-                        try await self.apply(migration, sql: sql, status: .pending, using: session)
+                        outcomes.append(try await self.apply(migration, sql: sql, direction: .down,
+                                                             using: session, onEvent: onEvent))
                     }
                 }
             } else {
@@ -164,9 +195,11 @@ public final class MigrationRunner: Sendable {
                     }
                 }
                 for (migration, sql) in rollback {
-                    try await self.apply(migration, sql: sql, status: .pending, using: session)
+                    outcomes.append(try await self.apply(migration, sql: sql, direction: .down,
+                                                         using: session, onEvent: onEvent))
                 }
             }
+            return outcomes
         }
     }
 
@@ -215,6 +248,20 @@ public final class MigrationRunner: Sendable {
             // DatabaseConnection closes the reserved session on every exit path.
             return try await work(session)
         }
+    }
+
+    /// Runs one migration, reporting its start and, once committed, its outcome.
+    private func apply(
+        _ migration: PreparedMigration, sql: String, direction: MigrationDirection, using session: TransactionContext,
+        onEvent: @Sendable (MigrationEvent) -> Void
+    ) async throws -> MigrationOutcome {
+        let clock = ContinuousClock()
+        onEvent(.started(id: migration.version, direction: direction))
+        let start = clock.now
+        try await apply(migration, sql: sql, status: direction == .up ? .completed : .pending, using: session)
+        let outcome = MigrationOutcome(id: migration.version, direction: direction, duration: clock.now - start)
+        onEvent(.finished(outcome))
+        return outcome
     }
 
     private func apply(
