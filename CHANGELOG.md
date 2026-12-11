@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A trusted SQL expression in a migration, such as `.default(.sql("NOW()"))`, a check or a partial index predicate, is followed by a line break only when it contains `--`, which the line break keeps from commenting out the comma or parenthesis after it. Every expression was followed by one, so the SQL that `plan` prints broke lines after each `DEFAULT` and put the comma on the next line.
+
 ## 4.1.0 — 2026-12-10
 
 ### Added

@@ -63,8 +63,9 @@ internal enum PostgresMigrationRenderer {
         guard !sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !sql.contains("\0") else {
             throw MigrationPlanningError(reason: "A trusted SQL expression must not be empty or contain NUL")
         }
-        // Closing parentheses, commas and constraints must survive a trailing -- comment.
-        return sql + "\n"
+        // Closing parentheses, commas and constraints must survive a trailing -- comment;
+        // an expression without one stays on its line.
+        return sql.contains("--") ? sql + "\n" : sql
     }
 
     static func referenceName(_ column: ColumnDefinition, table: String) -> String? {
