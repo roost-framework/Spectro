@@ -59,6 +59,25 @@ struct BulkReadWriteTests {
         }
     }
 
+    @Test("A duplicate in the second insert batch rolls back the first")
+    func atomicInsertAll() async throws {
+        try await withTags(["existing"]) { repo, _ in
+            let tags = (0..<1000).map { BulkTag(name: "new-\($0)", uses: 1) } + [BulkTag(name: "existing", uses: 1)]
+            @Sendable func expectDuplicate(_ target: any Repo) async throws {
+                do {
+                    _ = try await target.insertAll(tags)
+                    Issue.record("Expected a duplicate key")
+                } catch let error as SpectroError {
+                    #expect(error.serverError?.sqlState == "23505")
+                }
+                let names = try await target.all(BulkTag.self).map(\.name)
+                #expect(names == ["existing"])
+            }
+            try await expectDuplicate(repo)
+            try await repo.transaction { tx in try await expectDuplicate(tx) }
+        }
+    }
+
     @Test("Reloads read records as stored now, in order, with nil for deleted ones")
     func reloads() async throws {
         try await withTags(["a", "b", "c"]) { repo, tags in

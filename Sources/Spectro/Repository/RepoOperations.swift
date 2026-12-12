@@ -75,7 +75,7 @@ struct RepoOperations: Sendable {
     }
 
     /// Insert `instances` in batches. With `onConflict`, the records returned are those inserted or updated.
-    func insertAll<T: Schema>(_ instances: [T], includePrimaryKey: Bool, onConflict: ConflictAction? = nil) async throws -> [T] {
+    func insertAll<T: Schema>(_ instances: [T], includePrimaryKey: Bool, onConflict: ConflictAction? = nil, using repo: any Repo) async throws -> [T] {
         guard !instances.isEmpty else { return [] }
 
         let metadata = await SchemaRegistry.shared.register(T.self)
@@ -93,40 +93,51 @@ struct RepoOperations: Sendable {
 
         // Batches stay under PostgreSQL's 65535 parameter limit.
         let batchSize = max(1, min(1000, 65_535 / columnsPerRow))
-        var allResults: [T] = []
+        @Sendable func insertBatches(using operations: RepoOperations) async throws -> [T] {
+            var allResults: [T] = []
 
-        for batchStart in stride(from: 0, to: instances.count, by: batchSize) {
-            let batchEnd = min(batchStart + batchSize, instances.count)
-            let batch = instances[batchStart..<batchEnd]
+            for batchStart in stride(from: 0, to: instances.count, by: batchSize) {
+                let batchEnd = min(batchStart + batchSize, instances.count)
+                let batch = instances[batchStart..<batchEnd]
 
-            var values: [PostgresData] = []
-            var valueTuples: [String] = []
-            var paramIndex = 1
+                var values: [PostgresData] = []
+                var valueTuples: [String] = []
+                var paramIndex = 1
 
-            for instance in batch {
-                let data = try SchemaMapper.extractData(from: instance, metadata: metadata, excludePrimaryKey: !includePrimaryKey)
-                let placeholders = (paramIndex..<(paramIndex + columnsPerRow)).map { "$\($0)" }.joined(separator: ", ")
-                valueTuples.append("(\(placeholders))")
+                for instance in batch {
+                    let data = try SchemaMapper.extractData(from: instance, metadata: metadata, excludePrimaryKey: !includePrimaryKey)
+                    let placeholders = (paramIndex..<(paramIndex + columnsPerRow)).map { "$\($0)" }.joined(separator: ", ")
+                    valueTuples.append("(\(placeholders))")
 
-                for col in columnNames {
-                    values.append(data[col] ?? PostgresData(type: .null, value: nil))
+                    for col in columnNames {
+                        values.append(data[col] ?? PostgresData(type: .null, value: nil))
+                    }
+
+                    paramIndex += columnsPerRow
                 }
 
-                paramIndex += columnsPerRow
+                let sql = """
+                    INSERT INTO \(metadata.tableName.quoted) (\(columns))
+                    VALUES \(valueTuples.joined(separator: ", "))
+                    \(conflictClause)RETURNING *
+                    """
+
+                for row in try await operations.rows(sql, values) {
+                    allResults.append(try await T.from(row: row))
+                }
             }
 
-            let sql = """
-                INSERT INTO \(metadata.tableName.quoted) (\(columns))
-                VALUES \(valueTuples.joined(separator: ", "))
-                \(conflictClause)RETURNING *
-                """
-
-            for row in try await rows(sql, values) {
-                allResults.append(try await T.from(row: row))
-            }
+            return allResults
         }
 
-        return allResults
+        guard instances.count > batchSize else { return try await insertBatches(using: self) }
+        do {
+            return try await repo.transaction { tx in
+                try await insertBatches(using: RepoOperations(executor: tx.query(T.self).executor))
+            }
+        } catch SpectroError.transactionFailed(let underlying) {
+            throw underlying
+        }
     }
 
     /// Update the record `id`. With `lock`, only while the lock column holds its value, or

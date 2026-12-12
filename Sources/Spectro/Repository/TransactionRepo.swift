@@ -60,7 +60,7 @@ public actor TransactionRepo: Repo {
     }
 
     public func insertAll<T: Schema>(_ instances: [T], includePrimaryKey: Bool = false) async throws -> [T] {
-        try await operations.insertAll(instances, includePrimaryKey: includePrimaryKey)
+        try await operations.insertAll(instances, includePrimaryKey: includePrimaryKey, using: self)
     }
 
     public func update<T: Schema>(_ schema: T.Type, id: some PrimaryKeyType, changes: [String: any Sendable]) async throws -> T {

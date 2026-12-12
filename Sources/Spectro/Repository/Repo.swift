@@ -60,7 +60,7 @@ extension Repo {
     /// One batch must not update the same row twice: PostgreSQL rejects that.
     public func insertAll<T: Schema>(_ instances: [T], onConflict: ConflictAction, includePrimaryKey: Bool = false) async throws -> [T] {
         try await RepoOperations(executor: query(T.self).executor)
-            .insertAll(instances, includePrimaryKey: includePrimaryKey, onConflict: onConflict)
+            .insertAll(instances, includePrimaryKey: includePrimaryKey, onConflict: onConflict, using: self)
     }
 
     /// Insert a record, skipping or updating it when it conflicts with an existing row.
