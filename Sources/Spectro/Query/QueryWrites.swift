@@ -91,7 +91,7 @@ extension Query {
     /// ```
     ///
     /// Soft-deleted rows are left unchanged unless the query uses `withDeleted()`. Joins,
-    /// ordering, limits, and offsets select the rows to update. Row locks and grouping are ignored.
+    /// ordering, limits, and offsets select the rows to update. Grouped queries throw `invalidQuery`. Row locks are ignored.
     @discardableResult
     public func updateAll(_ assignments: (QueryBuilder<T>) -> [FieldAssignment]) async throws -> Int {
         let assignments = assignments(QueryBuilder<T>())
@@ -126,6 +126,9 @@ extension Query {
     /// Joins, row windows, and composed rows need a primary key subquery; plain filters apply directly.
     private func writeFilter() async throws -> (sql: String, parameters: [PostgresData]) {
         try validateJoins()
+        guard groupByFields.isEmpty, havingClause.isEmpty else {
+            throw SpectroError.invalidQuery("Bulk writes require rows and cannot target GROUP BY or HAVING")
+        }
         if joins.isEmpty && limitValue == nil && offsetValue == nil && source == nil && distinctColumns == nil {
             let filter = buildWhereClause()
             return (filter.isEmpty ? "" : " WHERE \(filter)", filterParameters)
@@ -137,10 +140,6 @@ extension Query {
         let key = qualifiedColumn(primaryKey)
         var rows = self
         rows.lockClause = nil
-        // Writes ignore grouping, as documented on updateAll.
-        rows.groupByFields = []
-        rows.havingClause = ""
-        rows.havingParameters = []
         // The key set needs no plain DISTINCT, which would require the ordering in the select list.
         if rows.distinctColumns?.isEmpty == true { rows.distinctColumns = nil }
         return (" WHERE \(key) IN (\(rows.selectSQL(selectClause: key)))", rows.parameters)

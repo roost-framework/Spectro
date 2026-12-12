@@ -88,6 +88,20 @@ struct QueryWriteIntegrationTests {
         try await body(repo, ana, bo)
     }
 
+    @Test("Grouped bulk writes fail before changing any rows")
+    func groupedWrites() async throws {
+        try await withItems { repo, _, _ in
+            let rows = repo.query(BulkItem.self)
+            let groups = rows.groupBy { $0.id }.having { $0.views < 0 }
+            let matches = try await groups.all()
+            #expect(matches.isEmpty)
+            await #expect(throws: SpectroError.self) { try await groups.deleteAll() }
+            await #expect(throws: SpectroError.self) { try await groups.limit(1).updateAll { [$0.views.set(99)] } }
+            let views = try await rows.orderBy { $0.views }.select { $0.views }.all()
+            #expect(views == [0, 1, 2])
+        }
+    }
+
     @Test("updateAll applies every kind of assignment to the matching rows")
     func updateAll() async throws {
         try await withItems { repo, ana, _ in
