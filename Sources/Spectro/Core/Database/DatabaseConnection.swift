@@ -317,7 +317,10 @@ public actor DatabaseConnection {
             try Task.checkCancellation()
             // Statements already sent precede the commit; later ones throw.
             openBindings.remove(binding.id)
-            _ = try await context.end("COMMIT").get()
+            let commit = try await context.end("COMMIT").get()
+            guard commit.metadata.command == "COMMIT" else {
+                throw SpectroError.databaseError(reason: "PostgreSQL ended the transaction with \(commit.metadata.command)")
+            }
         } catch {
             openBindings.remove(binding.id)
             do {
@@ -646,12 +649,12 @@ public struct TransactionContext: Sendable {
     /// ended, the statement fails with `SpectroError.noActiveTransaction` instead of reaching
     /// a connection that may be serving someone else.
     func run(_ sql: String, _ parameters: [PostgresData] = []) -> EventLoopFuture<[PostgresRow]> {
-        lifetime.whileOpen { send(sql, parameters) }
+        lifetime.whileOpen { send(sql, parameters).map(\.rows) }
             ?? connection.eventLoop.makeFailedFuture(SpectroError.noActiveTransaction)
     }
 
     /// Send the statement that ends this context, such as `COMMIT`; later statements fail.
-    func end(_ sql: String) -> EventLoopFuture<[PostgresRow]> {
+    func end(_ sql: String) -> EventLoopFuture<PostgresQueryResult> {
         lifetime.close { send(sql, []) }
     }
 
@@ -684,9 +687,9 @@ public struct TransactionContext: Sendable {
         }
     }
 
-    private func send(_ sql: String, _ parameters: [PostgresData]) -> EventLoopFuture<[PostgresRow]> {
+    private func send(_ sql: String, _ parameters: [PostgresData]) -> EventLoopFuture<PostgresQueryResult> {
         instrumentation.observe(
-            connection.query(sql, parameters).map(\.rows),
+            connection.query(sql, parameters),
             sql: sql, parameters: parameters, queued: nil, started: .now, inTransaction: true, rowCount: \.count
         )
     }

@@ -176,6 +176,25 @@ struct TransactionBindingTests {
         }
     }
 
+    @Test("A swallowed statement failure cannot turn PostgreSQL's rollback into a successful commit")
+    func abortedCommit() async throws {
+        try await withSpectro { spectro in
+            await #expect(throws: SpectroError.self) {
+                try await spectro.transaction { tx in
+                    _ = try await tx.insert(TxBindOwner(name: "duplicate"))
+                    do {
+                        _ = try await tx.insert(TxBindOwner(name: "duplicate"))
+                    } catch let error as SpectroError {
+                        #expect(error.serverError?.sqlState == "23505")
+                    }
+                    return "OK"
+                }
+            }
+            let rows = try await committed()
+            #expect(rows.isEmpty)
+        }
+    }
+
     @Test("Concurrent child tasks in a transaction take turns on its connection")
     func concurrentChildren() async throws {
         try await withSpectro { spectro in
