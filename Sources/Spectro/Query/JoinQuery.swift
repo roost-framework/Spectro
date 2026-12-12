@@ -43,7 +43,7 @@ public struct JoinQuery<T: Schema, U: Schema>: Sendable {
 
     /// Execute query and return first result
     public func first() async throws -> (T, U?)? {
-        try await limit(1).all().first
+        try await limit(baseQuery.firstLimit).all().first
     }
 
     /// Add where conditions to the join query

@@ -423,8 +423,10 @@ public struct Query<T: Schema>: Sendable {
         return results
     }
 
+    var firstLimit: Int { limitValue == 0 ? 0 : 1 }
+
     public func first() async throws -> T? {
-        try await limit(1).all().first
+        try await limit(firstLimit).all().first
     }
 
     public func firstOrFail() async throws -> T {
@@ -570,6 +572,19 @@ public struct Query<T: Schema>: Sendable {
         try await groupedAggregateExecute(function: "SUM", column: field(QueryBuilder<T>()).name)
     }
 
+    /// The sum per group in the column's Swift type, with the same precision and overflow rules as `sum`.
+    public func groupedSum<V: DatabaseValue & Numeric>(
+        as type: V.Type, _ field: (QueryBuilder<T>) -> QueryField<V>
+    ) async throws -> [GroupedValue<V>] {
+        try await groupedAggregateExecute(function: "SUM", column: field(QueryBuilder<T>()).name, cast: V.postgresType.aggregateCastName)
+    }
+
+    public func groupedSum<V: DatabaseValue & Numeric>(
+        as type: V.Type, _ field: (QueryBuilder<T>) -> QueryField<V?>
+    ) async throws -> [GroupedValue<V>] {
+        try await groupedAggregateExecute(function: "SUM", column: field(QueryBuilder<T>()).name, cast: V.postgresType.aggregateCastName)
+    }
+
     public func groupedAvg<V: Numeric>(_ field: (QueryBuilder<T>) -> QueryField<V>) async throws -> [GroupedResult] {
         try await groupedAggregateExecute(function: "AVG", column: field(QueryBuilder<T>()).name)
     }
@@ -586,14 +601,14 @@ public struct Query<T: Schema>: Sendable {
         try await groupedAggregateExecute(function: "COUNT", column: "*")
     }
 
-    private func groupedAggregateExecute(function: String, column: String) async throws -> [GroupedResult] {
+    private func groupedAggregateExecute<R: DatabaseValue>(function: String, column: String, cast: String? = "DOUBLE PRECISION") async throws -> [GroupedValue<R>] {
         try validateJoins()
-        if distinctColumns != nil { return try await distinctRows(grouped: true).groupedAggregateExecute(function: function, column: column) }
+        if distinctColumns != nil { return try await distinctRows(grouped: true).groupedAggregateExecute(function: function, column: column, cast: cast) }
         guard !groupByFields.isEmpty else {
             throw SpectroError.invalidQuery("grouped\(function.lowercased().capitalized)() requires at least one groupBy() clause")
         }
 
-        let sql = buildGroupedAggregateSQL(function: function, column: column)
+        let sql = buildGroupedAggregateSQL(function: function, column: column, cast: cast)
         let allParameters = filterParameters + havingParameters + orderFields.flatMap(\.parameters)
 
         return try await executor.executeQuery(
@@ -613,8 +628,12 @@ public struct Query<T: Schema>: Sendable {
                         group[col] = String(d)
                     }
                 }
-                let value = randomAccess[data: "agg_result"].double
-                return GroupedResult(group: group, value: value)
+                let data = randomAccess[data: "agg_result"]
+                guard data.value != nil else { return GroupedValue(group: group, value: nil) }
+                guard let value = R.fromPostgresData(data) else {
+                    throw SpectroError.resultDecodingFailed(column: column, expectedType: "\(R.self)")
+                }
+                return GroupedValue(group: group, value: value)
             }
         )
     }
@@ -682,13 +701,15 @@ public struct Query<T: Schema>: Sendable {
         return renumberPlaceholders(in: sql)
     }
 
-    private func buildGroupedAggregateSQL(function: String, column: String) -> String {
+    private func buildGroupedAggregateSQL(function: String, column: String, cast: String?) -> String {
         let groupColumns = groupByFields.map { qualifiedColumn($0) }.joined(separator: ", ")
         let joinClause = buildJoinClause()
         let effectiveWhere = buildWhereClause()
 
         let colExpr = column == "*" ? "*" : qualifiedColumn(column)
-        var sql = "SELECT \(groupColumns), CAST(\(function)(\(colExpr)) AS DOUBLE PRECISION) as agg_result FROM \(fromClause)"
+        var expression = "\(function)(\(colExpr))"
+        if let cast { expression = "CAST(\(expression) AS \(cast))" }
+        var sql = "SELECT \(groupColumns), \(expression) as agg_result FROM \(fromClause)"
 
         if !joinClause.isEmpty { sql += " \(joinClause)" }
         if !effectiveWhere.isEmpty { sql += " WHERE \(effectiveWhere)" }
@@ -890,7 +911,7 @@ public struct TupleQuery<T: Schema, Result: Sendable>: Sendable {
     }
 
     public func first() async throws -> Result? {
-        try await limit(1).all().first
+        try await limit(baseQuery.firstLimit).all().first
     }
 
     public func firstOrFail() async throws -> Result {
@@ -1145,28 +1166,34 @@ extension QueryField where V == String {
         QueryCondition(sql: "\(qualifiedName) NOT ILIKE ?", parameters: [PostgresData(string: pattern)])
     }
 
+    private func literalPattern(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\"#, with: #"\\"#)
+            .replacingOccurrences(of: "%", with: #"\%"#)
+            .replacingOccurrences(of: "_", with: #"\_"#)
+    }
+
     public func startsWith(_ prefix: String) -> QueryCondition {
-        QueryCondition(sql: "\(qualifiedName) LIKE ?", parameters: [PostgresData(string: "\(prefix)%")])
+        like("\(literalPattern(prefix))%")
     }
 
     public func endsWith(_ suffix: String) -> QueryCondition {
-        QueryCondition(sql: "\(qualifiedName) LIKE ?", parameters: [PostgresData(string: "%\(suffix)")])
+        like("%\(literalPattern(suffix))")
     }
 
     public func contains(_ substring: String) -> QueryCondition {
-        QueryCondition(sql: "\(qualifiedName) LIKE ?", parameters: [PostgresData(string: "%\(substring)%")])
+        like("%\(literalPattern(substring))%")
     }
 
     public func iStartsWith(_ prefix: String) -> QueryCondition {
-        QueryCondition(sql: "\(qualifiedName) ILIKE ?", parameters: [PostgresData(string: "\(prefix)%")])
+        ilike("\(literalPattern(prefix))%")
     }
 
     public func iEndsWith(_ suffix: String) -> QueryCondition {
-        QueryCondition(sql: "\(qualifiedName) ILIKE ?", parameters: [PostgresData(string: "%\(suffix)")])
+        ilike("%\(literalPattern(suffix))")
     }
 
     public func iContains(_ substring: String) -> QueryCondition {
-        QueryCondition(sql: "\(qualifiedName) ILIKE ?", parameters: [PostgresData(string: "%\(substring)%")])
+        ilike("%\(literalPattern(substring))%")
     }
 }
 

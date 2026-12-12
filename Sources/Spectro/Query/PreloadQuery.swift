@@ -124,7 +124,7 @@ public struct PreloadQuery<T: Schema>: Sendable {
     }
 
     public func first() async throws -> T? {
-        try await limit(1).all().first
+        try await limit(baseQuery.firstLimit).all().first
     }
 
     // MARK: - Preloader Factory Methods
@@ -455,7 +455,7 @@ public struct PreloadQuery<T: Schema>: Sendable {
     ) async throws -> [Related] {
         guard !inParams.isEmpty else { return [] }
         let metadata = await SchemaRegistry.shared.register(Related.self)
-        let column = metadata.fields.first { $0.name == field }?.databaseName ?? field.snakeCase()
+        let column = metadata.field(named: field)?.databaseName ?? field.snakeCase()
         let placeholders = Array(repeating: "?", count: inParams.count).joined(separator: ", ")
         // Qualified, so a customization may join other tables.
         let condition = QueryCondition(
@@ -510,8 +510,7 @@ public struct PreloadQuery<T: Schema>: Sendable {
 
     /// The Swift property for `field`, given as a property name or a database column.
     private static func propertyName<S: Schema>(_ field: String, in type: S.Type) async -> String {
-        let fields = await SchemaRegistry.shared.register(type).fields
-        return (fields.first { $0.name == field } ?? fields.first { $0.databaseName == field })?.name ?? field
+        await SchemaRegistry.shared.register(type).field(named: field)?.name ?? field
     }
 
     // MARK: - Helpers

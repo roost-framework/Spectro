@@ -91,6 +91,8 @@ struct AggregateQueryTests {
     func testSumOfBigintIsExact() async throws {
         try await withLedger([entry { $0.big = 1 << 53 }, entry { $0.big = 1 }]) { repo in
             let total = try await repo.query(LedgerEntry.self).sum { $0.big }
+            let groups = try await repo.query(LedgerEntry.self).groupBy { $0.label }.groupedSum(as: Int.self) { $0.big }
+            #expect(groups.map(\.value) == [(1 << 53) + 1])
             #expect(total == (1 << 53) + 1)
         }
     }
@@ -100,6 +102,8 @@ struct AggregateQueryTests {
         let entries = [entry { $0.amount = Decimal(string: "12345678901234567.89")! }, entry { $0.amount = Decimal(string: "0.01")! }]
         try await withLedger(entries) { repo in
             let total = try await repo.query(LedgerEntry.self).sum { $0.amount }
+            let groups = try await repo.query(LedgerEntry.self).groupBy { $0.label }.groupedSum(as: Decimal.self) { $0.amount }
+            #expect(groups.map(\.value) == [Decimal(string: "12345678901234567.90")])
             #expect(total == Decimal(string: "12345678901234567.90"))
         }
     }

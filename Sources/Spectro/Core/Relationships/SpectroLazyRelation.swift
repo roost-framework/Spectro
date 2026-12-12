@@ -339,6 +339,5 @@ extension SpectroLazyRelation {
 /// The column of `type` for a foreign key given as a property name or as a column, so a lazy
 /// loader reads `foreignKey:` as preload does. A name that is neither is used as written.
 private func foreignKeyColumn<S: Schema>(_ foreignKey: String, in type: S.Type) async -> String {
-    let fields = await SchemaRegistry.shared.register(type).fields
-    return (fields.first { $0.name == foreignKey } ?? fields.first { $0.databaseName == foreignKey })?.databaseName ?? foreignKey
+    await SchemaRegistry.shared.register(type).field(named: foreignKey)?.databaseName ?? foreignKey
 }

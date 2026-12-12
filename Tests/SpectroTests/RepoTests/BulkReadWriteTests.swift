@@ -78,6 +78,55 @@ struct BulkReadWriteTests {
         }
     }
 
+    @Test("Batch boundaries preserve duplicate occurrences in composed queries")
+    func unionAllBatches() async throws {
+        try await withTags(["only"]) { repo, tags in
+            let rows = repo.query(BulkTag.self)
+            for size in 1...3 {
+                var ids: [UUID] = []
+                for try await batch in rows.unionAll(rows).batches(of: size) { ids += batch.map(\.id) }
+                #expect(ids == [tags[0].id, tags[0].id])
+            }
+        }
+    }
+
+    @Test("Present NULL fails for a required field, while an omitted field keeps its default")
+    func nullRequiredColumn() async throws {
+        try await withTags(["tag"]) { repo, _ in
+            try await repo.executeRawSQL("ALTER TABLE bulk_tags ALTER COLUMN name DROP NOT NULL")
+            try await repo.executeRawSQL("UPDATE bulk_tags SET name = NULL")
+            let rows = repo.query(BulkTag.self)
+            let partial = try await rows.selectFields { $0.uses }.all()
+            #expect(partial.map(\.uses) == [1])
+            do {
+                _ = try await rows.all()
+                Issue.record("Expected a required NULL to fail")
+            } catch SpectroError.resultDecodingFailed(let column, let type) {
+                #expect(column == "bulk_tags.name")
+                #expect(type == "String")
+            }
+        }
+    }
+
+    @Test("Substring helpers match LIKE metacharacters literally")
+    func literalSubstring() async throws {
+        try await withTags([#"A_1%\"#, #"Ax10\"#, "A_1%X"]) { repo, _ in
+            let rows = repo.query(BulkTag.self)
+            let pattern = #"A_1%\"#
+            let conditions = [
+                rows.where { $0.name.contains(pattern) }, rows.where { $0.name.startsWith(pattern) },
+                rows.where { $0.name.endsWith(pattern) }, rows.where { $0.name.iContains(pattern.lowercased()) },
+                rows.where { $0.name.iStartsWith(pattern.lowercased()) }, rows.where { $0.name.iEndsWith(pattern.lowercased()) },
+            ]
+            for query in conditions {
+                let found = try await query.all()
+                #expect(found.map(\.name) == [pattern])
+            }
+            let wildcard = try await rows.where { $0.name.like("A_1%") }.count()
+            #expect(wildcard == 3)
+        }
+    }
+
     @Test("Reloads read records as stored now, in order, with nil for deleted ones")
     func reloads() async throws {
         try await withTags(["a", "b", "c"]) { repo, tags in

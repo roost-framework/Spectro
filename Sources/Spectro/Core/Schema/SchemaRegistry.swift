@@ -66,6 +66,11 @@ public struct SchemaMetadata: Sendable {
     /// The snake_case database column name of the `@SoftDelete` field, or `nil` for hard-delete schemas.
     public let softDeleteField: String?
 
+    /// Look up a field by its Swift property name or its declared database column.
+    func field(named name: String) -> FieldInfo? {
+        fields.first { $0.name == name } ?? fields.first { $0.databaseName == name }
+    }
+
     public init(tableName: String, fields: [FieldInfo]) {
         self.tableName = tableName
         self.fields = fields

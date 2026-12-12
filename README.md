@@ -1123,13 +1123,13 @@ let results = try await repo.query(Order.self)
 
 Available grouped methods: `groupedSum`, `groupedAvg`, `groupedMin`, `groupedMax`, `groupedCount`.
 
-Each returns `[GroupedResult]`:
+The unlabelled grouped methods return `[GroupedResult]`, whose `value` is a `Double?`. For an exact integer or decimal sum, specify the column type.
 
 ```swift
-public struct GroupedResult: Sendable {
-    public let group: [String: String]   // GROUP BY column values
-    public let value: Double?            // aggregate result
-}
+let totals = try await repo.query(Order.self)
+    .groupBy { $0.status }
+    .groupedSum(as: Decimal.self) { $0.amount }
+// Each total has a group dictionary and a Decimal? value.
 ```
 
 ## JSON Encoding

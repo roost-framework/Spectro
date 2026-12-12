@@ -12,7 +12,8 @@ extension Query {
     /// }
     /// ```
     ///
-    /// Each batch is one query that resumes after the previous batch's last key, so a row
+    /// Each batch is one query. Table queries resume after the last key. Composed queries use an
+    /// offset to preserve occurrences of a repeated key, such as those from UNION ALL. A row
     /// written meanwhile may or may not appear. A row a join repeats appears once. Iterate in a `repeatableRead` transaction to read
     /// one snapshot. The query must not have ordering, a limit, an offset, or `distinct(_:)`.
     public func batches(of size: Int = 500) -> QueryBatches<T> {
@@ -35,6 +36,7 @@ public struct QueryBatches<T: Schema>: AsyncSequence, Sendable {
         let query: Query<T>
         let size: Int
         var lastKey: PostgresData?
+        var offset = 0
         var finished = false
 
         public mutating func next() async throws -> [T]? {
@@ -49,7 +51,9 @@ public struct QueryBatches<T: Schema>: AsyncSequence, Sendable {
             }
             let column = query.qualifiedColumn(key.databaseName)
             var page = query
-            if let lastKey {
+            if query.source != nil {
+                page.offsetValue = offset
+            } else if let lastKey {
                 page = page.where { _ in QueryCondition(sql: "\(column) > ?", parameters: [lastKey]) }
             }
             page.orderFields = [OrderByClause(field: column, direction: .asc)]
@@ -61,6 +65,10 @@ public struct QueryBatches<T: Schema>: AsyncSequence, Sendable {
             let rows = try await page.all()
             finished = rows.count < size
             guard let last = rows.last else { return nil }
+            if query.source != nil {
+                offset += rows.count
+                return rows
+            }
             guard let next = PreloadQuery<T>.extractPrimaryKeyPair(from: last, fieldName: key.name)?.data else {
                 throw SpectroError.invalidSchema(reason: "Could not extract primary key value from \(T.self)")
             }

@@ -22,8 +22,10 @@ public struct RelationshipLoader {
         guard let pkData = extractPrimaryKeyPair(from: parent, fieldName: pkField)?.data else {
             throw SpectroError.missingRequiredField("Primary key '\(pkField)' not found in \(Parent.self)")
         }
+        let childMetadata = await SchemaRegistry.shared.register(Child.self)
+        let column = childMetadata.field(named: foreignKey)?.databaseName ?? foreignKey.snakeCase()
         let condition = QueryCondition(
-            sql: "\"\(foreignKey.snakeCase())\" = ?",
+            sql: "\(column.quoted) = ?",
             parameters: [pkData]
         )
         return try await repo.query(childType).where { _ in condition }.all()
@@ -53,15 +55,16 @@ public struct RelationshipLoader {
         foreignKey: String,
         using repo: GenericDatabaseRepo
     ) async throws -> Parent? {
-        guard let fkData = extractPrimaryKeyPair(from: child, fieldName: foreignKey)?.data else {
-            // A nil foreign key refers to no parent.
-            if await SchemaRegistry.shared.register(Child.self).fields.contains(where: { $0.name == foreignKey }) { return nil }
+        let metadata = await SchemaRegistry.shared.register(Child.self)
+        let field = metadata.field(named: foreignKey)
+        guard let fkData = extractPrimaryKeyPair(from: child, fieldName: field?.name ?? foreignKey)?.data else {
+            if field != nil { return nil }
             throw SpectroError.missingRequiredField("FK '\(foreignKey)' not found in \(Child.self)")
         }
         let parentMeta = await SchemaRegistry.shared.register(parentType)
-        let pkColumn = (parentMeta.primaryKeyField ?? "id").snakeCase()
+        let pkColumn = parentMeta.fields.first(where: \.isPrimaryKey)?.databaseName ?? "id"
         let condition = QueryCondition(
-            sql: "\"\(pkColumn)\" = ?",
+            sql: "\(pkColumn.quoted) = ?",
             parameters: [fkData]
         )
         return try await repo.query(parentType).where { _ in condition }.first()

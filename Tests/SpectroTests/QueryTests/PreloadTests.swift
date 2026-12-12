@@ -3,6 +3,13 @@ import Testing
 import SpectroCommon
 @testable import Spectro
 
+@Schema("decl_essays")
+private struct EssayWithAlias {
+    @ID var id: UUID
+    @Column var title: String
+    @ForeignKey("author_id") var holderId: UUID
+}
+
 extension DatabaseIntegrationTests {
 @Suite("Preload")
 struct PreloadTests {
@@ -197,6 +204,19 @@ struct PreloadTests {
 
     // MARK: - Explicit FK
 
+    @Test("First respects a zero limit for models, projections, preloads, and joins")
+    func firstWithZeroLimit() async throws {
+        try await withRelationshipTables { repo in
+            let empty = repo.query(RelUser.self).limit(0)
+            let model = try await empty.first()
+            let projected = try await empty.select { $0.name }.first()
+            let preloaded = try await empty.preload(\.$posts).first()
+            let joined = try await empty.join(RelPost.self, on: { $0.left.id == $0.right.relUserId })
+                .executeJoin(with: RelPost.self).first()
+            #expect(model == nil && projected == nil && preloaded == nil && joined == nil)
+        }
+    }
+
     @Test("Preload with explicit FK override")
     func preloadExplicitFK() async throws {
         try await withRelationshipTables { repo in
@@ -219,6 +239,13 @@ struct PreloadTests {
         _ = try await repo.insert(DeclEssay(title: "One", authorId: ana.id))
         _ = try await repo.insert(DeclBio(text: "Ana's", authorId: ana.id))
 
+        for key in ["holderId", "author_id"] {
+            let essays = try await ana.loadHasMany(EssayWithAlias.self, foreignKey: key, using: repo)
+            #expect(essays.map(\.title) == ["One"])
+            let essay = try #require(try await ana.loadHasOne(EssayWithAlias.self, foreignKey: key, using: repo))
+            let author = try await essay.loadBelongsTo(DeclWriter.self, foreignKey: key, using: repo)
+            #expect(author?.id == ana.id)
+        }
         for key in ["authorId", "author_id"] {
             let essays = try await SpectroLazyRelation<[DeclEssay]>.hasManyLoader(parentId: ana.id, foreignKey: key)(repo)
             #expect(essays.map(\.title) == ["One"])
