@@ -24,8 +24,8 @@ public enum SpectroError: Error, Sendable {
     /// `value` is the pre-formatted string description of the invalid field value.
     case invalidData(field: String, value: String?, reason: String)
     case validationError(field: String, errors: [String])
-    /// Structured field errors from a declared database constraint. The original write error
-    /// remains available through `underlying` and `serverError`.
+    /// Field errors from writing an invalid changeset or violating a declared database constraint.
+    /// The underlying error holds the validation diagnostic or the original database error.
     case changesetFailed(errors: ChangesetErrors, underlying: any Error & Sendable)
     case constraintViolation(String)
     case databaseError(reason: String)

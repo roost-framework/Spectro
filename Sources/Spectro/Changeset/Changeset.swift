@@ -486,6 +486,16 @@ public struct Changeset<T: Schema>: Sendable {
         return changes
     }
 
+    /// Keep a write's field errors, including those added by preparations, alongside its validation diagnostic.
+    func changesForWrite() throws -> [String: any Sendable] {
+        do {
+            return try applyChanges()
+        } catch let error as SpectroError {
+            guard case .validationError = error else { throw error }
+            throw SpectroError.changesetFailed(errors: errorPayload, underlying: error)
+        }
+    }
+
     /// The record with the changes applied, such as a form's validated values, like Ecto's
     /// `apply_action`. For insert changesets (data == nil), the changes apply to a fresh `T()`.
     /// Relationships are not kept.

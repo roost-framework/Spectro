@@ -7,6 +7,10 @@
 - Batches of composed queries preserve repeated rows. Reading SQL NULL into a required field raises a decoding error. Direct relationship loaders accept the foreign key's Swift name or declared column.
 - `groupedSum(as:)` returns a sum in the column's Swift numeric type. String substring helpers match literal text, including SQL wildcard characters. `first()` respects a zero limit on models, projections, joins, and preloads.
 
+### Upgrade
+
+- Code catching `validationError` directly from `repo.insert(changeset)` or `repo.update(changeset)` should read `SpectroError.fieldErrors` instead. Invalid writes throw `changesetFailed`, which retains the underlying validation diagnostic and every field's messages, including those added by `prepareChanges`. Direct calls to `applyChanges()` and `applyToInstance()` still throw `validationError`.
+
 ## 4.1.1 — 2026-12-12
 
 ### Fixed

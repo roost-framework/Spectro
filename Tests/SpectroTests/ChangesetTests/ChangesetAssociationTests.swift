@@ -285,8 +285,23 @@ struct ChangesetAssociationTests {
                 _ = try await repo.insert(invalid)
                 Issue.record("An invalid changeset was inserted")
             } catch let error as SpectroError {
-                guard case .validationError = error else { throw error }
+                #expect(error.fieldErrors?.errors == ["name": ["can't be blank"]])
             }
+
+            let rejected = Changeset.cast(author, params: ["name": "Bo"], permitted: ["name"])
+                .prepareChanges { changeset, tx in
+                    _ = try await tx.insert(AssocPost(title: "Audit", assocAuthorId: author.id))
+                    return changeset.addError(\.name, message: "is reserved")
+                        .addError(\.postCount, message: "is locked")
+                }
+            do {
+                _ = try await repo.update(rejected)
+                Issue.record("Expected the preparation's field errors")
+            } catch let error as SpectroError {
+                #expect(error.fieldErrors?.errors == ["name": ["is reserved"], "postCount": ["is locked"]])
+            }
+            #expect(try await repo.query(AssocPost.self).count() == 0)
+            #expect(try await repo.reload(author)?.name == "Ana")
 
             let failing = Changeset.cast(author, params: ["name": "Bo"], permitted: ["name"])
                 .prepareChanges { changeset, tx in

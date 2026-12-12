@@ -24,8 +24,8 @@ public struct ChangesetErrors: Encodable, Sendable {
 }
 
 extension SpectroError {
-    /// Structured field errors from a declared constraint, including those wrapped by a transaction.
-    /// For local validation, read the original changeset's `errorPayload` instead.
+    /// A changeset write's local validation or declared constraint errors, including through a transaction.
+    /// Before writing, the same field-to-messages format is available as `Changeset.errorPayload`.
     public var fieldErrors: ChangesetErrors? {
         switch self {
         case .changesetFailed(let errors, _):

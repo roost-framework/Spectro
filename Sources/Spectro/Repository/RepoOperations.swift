@@ -234,7 +234,7 @@ struct RepoOperations: Sendable {
     // MARK: - Changesets
 
     func insert<T: Schema>(_ changeset: Changeset<T>) async throws -> T {
-        let changes = try changeset.applyChanges()
+        let changes = try changeset.changesForWrite()
         try changeset.validateConstraintDeclarations()
 
         let metadata = await SchemaRegistry.shared.register(T.self)
@@ -287,7 +287,7 @@ struct RepoOperations: Sendable {
             )
         }
 
-        var changes = try changeset.applyChanges()
+        var changes = try changeset.changesForWrite()
         try changeset.validateConstraintDeclarations()
         let metadata = await SchemaRegistry.shared.register(T.self)
 

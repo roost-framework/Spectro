@@ -87,12 +87,19 @@ extension DatabaseIntegrationTests {
             try await withCleanTable { repo in
                 let cs = Changeset<TestUser>.cast(nil, params: ["name": "", "email": "alice@test.com"], permitted: ["name", "email"])
                     .validateRequired(["name", "email"])
+                    .addError("email", message: "is reserved")
+                    .addError("email", message: "requires approval")
 
                 do {
                     let _ = try await repo.insert(cs)
-                    Issue.record("Expected validationError to be thrown")
-                } catch is SpectroError {
-                    // Expected
+                    Issue.record("Expected an invalid changeset write to throw")
+                } catch let error as SpectroError {
+                    #expect(error.fieldErrors?.errors == ["name": ["can't be blank"], "email": ["is reserved", "requires approval"]])
+                    guard case .changesetFailed(_, let underlying) = error,
+                          case .validationError = underlying as? SpectroError else {
+                        Issue.record("Expected the underlying validation error")
+                        return
+                    }
                 }
 
                 let all = try await repo.all(TestUser.self)
@@ -145,9 +152,9 @@ extension DatabaseIntegrationTests {
 
                 do {
                     let _ = try await repo.update(cs)
-                    Issue.record("Expected validationError to be thrown")
-                } catch is SpectroError {
-                    // Expected
+                    Issue.record("Expected an invalid changeset write to throw")
+                } catch let error as SpectroError {
+                    #expect(error.fieldErrors?.errors == cs.errors)
                 }
 
                 let fetched = try await repo.get(TestUser.self, id: original.id)
