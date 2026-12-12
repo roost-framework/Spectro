@@ -568,6 +568,13 @@ public struct Query<T: Schema>: Sendable {
 
     // MARK: - Grouped Aggregates
 
+    /// The sum per group as a floating-point `Double`. Large integer and decimal sums can lose precision.
+    /// Use ``groupedSum(as:_:)-5ly2c`` to keep the column's Swift numeric type.
+    ///
+    /// ```swift
+    /// let totals = try await repo.query(Order.self).groupBy { $0.status }
+    ///     .groupedSum(as: Decimal.self) { $0.amount }
+    /// ```
     public func groupedSum<V: Numeric>(_ field: (QueryBuilder<T>) -> QueryField<V>) async throws -> [GroupedResult] {
         try await groupedAggregateExecute(function: "SUM", column: field(QueryBuilder<T>()).name)
     }
