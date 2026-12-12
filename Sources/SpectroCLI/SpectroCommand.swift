@@ -28,7 +28,7 @@ struct SpectroCommand: AsyncParsableCommand {
             Use 'spectro help migrate' for setup and configuration, or \
             'spectro help generate migration' for file generation.
             """,
-        version: "4.1.0",
+        version: "4.1.1",
         subcommands: [
             DatabaseGroup.self,
             MigrateGroup.self,
