@@ -195,20 +195,21 @@ struct TransactionBindingTests {
         }
     }
 
-    @Test("Concurrent child tasks in a transaction take turns on its connection")
-    func concurrentChildren() async throws {
+    @Test("Concurrent child tasks in a transaction take turns on its connection", arguments: [false, true])
+    func concurrentChildren(throughTx: Bool) async throws {
         try await withSpectro { spectro in
             let outer = spectro.repository()
-            try await outer.transaction { _ in
+            try await outer.transaction { tx in
+                let shared: any Repo = throughTx ? tx : outer
                 try await withThrowingTaskGroup(of: Void.self) { group in
                     for i in 0..<20 {
                         group.addTask {
                             if i.isMultiple(of: 2) {
-                                _ = try await outer.insert(TxBindOwner(name: "plain \(i)"))
+                                _ = try await shared.insert(TxBindOwner(name: "plain \(i)"))
                                 return
                             }
                             // Odd ones nest a transaction; every fourth fails and rolls back alone.
-                            _ = try? await outer.transaction { inner in
+                            _ = try? await shared.transaction { inner in
                                 _ = try await inner.insert(TxBindOwner(name: "nested \(i)"))
                                 try await Task.sleep(for: .milliseconds(5))
                                 _ = try await outer.query(TxBindOwner.self).count()

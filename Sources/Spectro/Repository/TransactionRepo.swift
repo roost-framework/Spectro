@@ -16,7 +16,6 @@ import PostgresNIO
 public actor TransactionRepo: Repo {
     private let context: TransactionContext
     private let operations: RepoOperations
-    private var savepointCount = 0
 
     init(context: TransactionContext) {
         self.context = context
@@ -97,8 +96,7 @@ public actor TransactionRepo: Repo {
     /// that commits with this transaction, or rolls back alone and throws
     /// `SpectroError.transactionFailed`. The repository `work` receives stops working when it ends.
     public func transaction<T: Sendable>(_ work: @escaping @Sendable (any Repo) async throws -> T) async throws -> T {
-        savepointCount += 1
-        return try await context.savepoint(named: "spectro_sp_\(savepointCount)") { scope in
+        try await context.savepoint(wrappingErrors: true) { scope in
             try await work(TransactionRepo(context: scope))
         }
     }
@@ -113,24 +111,8 @@ public actor TransactionRepo: Repo {
     /// - Throws: The error `body` threw, or `SpectroError.transactionAndRollbackFailed` if the
     ///   rollback to the savepoint fails.
     public func savepoint<T: Sendable>(_ body: @escaping @Sendable (TransactionRepo) async throws -> T) async throws -> T {
-        savepointCount += 1
-        let name = "spectro_sp_\(savepointCount)".quoted
-        try await context.execute("SAVEPOINT \(name)")
-
-        let result: T
-        do {
-            result = try await body(self)
-        } catch {
-            do {
-                try await context.execute("ROLLBACK TO SAVEPOINT \(name)")
-                try await context.execute("RELEASE SAVEPOINT \(name)")
-            } catch let rollbackError {
-                throw SpectroError.transactionAndRollbackFailed(original: error, rollback: rollbackError)
-            }
-            throw error
+        try await context.savepoint { scope in
+            try await body(TransactionRepo(context: scope))
         }
-
-        try await context.execute("RELEASE SAVEPOINT \(name)")
-        return result
     }
 }

@@ -24,13 +24,7 @@ public actor DatabaseConnection {
     /// this to reach zero before closing the pool, so it returns with them finished.
     private var activeOperations = 0
     private var shutdownContinuation: CheckedContinuation<Void, Never>?
-    private var boundSavepoints = 0
-    /// Open sandboxes and transactions bound to tasks, each with the tasks waiting for its
-    /// connection. A key is present while one of its tasks holds the connection.
     private var openBindings: Set<UUID> = []
-    private var bindingWaiters: [UUID: [CheckedContinuation<Void, Never>]] = [:]
-    /// The token of the task scope holding each bound connection.
-    private var bindingHolds: [UUID: UUID] = [:]
 
     public init(configuration: DatabaseConfiguration) throws {
         self.configuration = configuration
@@ -185,15 +179,13 @@ public actor DatabaseConnection {
         resultMapper: @Sendable @escaping (PostgresRow) throws -> T
     ) async throws -> [T] {
         if let binding = try binding() {
-            return try await withBoundConnection(binding) { inTransaction in
+            if binding.isSandbox && !binding.context.inSavepoint {
                 // Outside a transaction, a failed statement must not abort the sandbox.
-                guard inTransaction || !binding.isSandbox else {
-                    return try await Self.isolatedStatement(binding.context) {
-                        try await binding.context.query(sql, parameters, mapper: resultMapper)
-                    }
+                return try await binding.context.savepoint { scope in
+                    try await scope.query(sql, parameters, mapper: resultMapper)
                 }
-                return try await binding.context.query(sql, parameters, mapper: resultMapper)
             }
+            return try await binding.context.query(sql, parameters, mapper: resultMapper)
         }
         try beginOperation()
         defer { endOperation() }
@@ -286,9 +278,7 @@ public actor DatabaseConnection {
         _ work: @escaping @Sendable (TransactionContext) async throws -> T
     ) async throws -> T {
         if let binding = try binding() {
-            boundSavepoints += 1
-            let name = "spectro_nested_\(boundSavepoints)"
-            return try await withBoundConnection(binding) { _ in try await binding.context.savepoint(named: name, work) }
+            return try await binding.context.savepoint(wrappingErrors: true, work)
         }
         try beginOperation()
         defer { endOperation() }
@@ -340,9 +330,6 @@ public actor DatabaseConnection {
 
     /// The sandbox or transaction that each pool runs the current task's statements in.
     @TaskLocal private static var bindings: [ObjectIdentifier: Binding] = [:]
-    /// The tokens of the holds on bound connections that the current task runs in.
-    @TaskLocal private static var holds: Set<UUID> = []
-
     private struct Binding: Sendable {
         let id: UUID
         /// A sandbox runs each statement outside a transaction in a savepoint, and always rolls back.
@@ -370,34 +357,6 @@ public actor DatabaseConnection {
         var bindings = Self.bindings
         bindings[ObjectIdentifier(self)] = binding
         return try await Self.$bindings.withValue(bindings) { try await body() }
-    }
-
-    /// Run `work` once no other task holds the bound connection. `work` learns whether it
-    /// runs inside a hold of the current task, such as a nested transaction.
-    private func withBoundConnection<T: Sendable>(
-        _ binding: Binding,
-        _ work: @Sendable (_ inTransaction: Bool) async throws -> T
-    ) async throws -> T {
-        if let hold = bindingHolds[binding.id], Self.holds.contains(hold) { return try await work(true) }
-        if bindingWaiters[binding.id] != nil {
-            await withCheckedContinuation { bindingWaiters[binding.id, default: []].append($0) }
-        } else {
-            bindingWaiters[binding.id] = []
-        }
-        // A fresh token: a task that inherits it and outlives the hold waits like the others.
-        let hold = UUID()
-        bindingHolds[binding.id] = hold
-        defer {
-            bindingHolds[binding.id] = nil
-            if let next = bindingWaiters[binding.id]?.first {
-                bindingWaiters[binding.id]?.removeFirst()
-                next.resume()
-            } else {
-                bindingWaiters[binding.id] = nil
-            }
-        }
-        try checkOpen(binding)
-        return try await Self.$holds.withValue(Self.holds.union([hold])) { try await work(false) }
     }
 
     // MARK: - Sandbox
@@ -448,24 +407,6 @@ public actor DatabaseConnection {
             if case .success = result { throw SpectroError.queryExecutionFailed(sql: "ROLLBACK", error: error) }
         }
         return try result.get()
-    }
-
-    /// Run one statement in a savepoint, so its failure does not abort the sandbox transaction.
-    private static func isolatedStatement<T: Sendable>(
-        _ context: TransactionContext,
-        _ statement: () async throws -> T
-    ) async throws -> T {
-        let name = "spectro_sandbox_statement".quoted
-        try await context.execute("SAVEPOINT \(name)")
-        do {
-            let result = try await statement()
-            try await context.execute("RELEASE SAVEPOINT \(name)")
-            return result
-        } catch {
-            try? await context.execute("ROLLBACK TO SAVEPOINT \(name)")
-            try? await context.execute("RELEASE SAVEPOINT \(name)")
-            throw error
-        }
     }
 
     // MARK: - Lifecycle
@@ -628,6 +569,17 @@ public struct TransactionContext: Sendable {
     let connection: PostgresConnection
     let instrumentation: QueryInstrumentation
     private let lifetime: TransactionLifetime
+    private let access = TransactionAccess()
+    /// A parent handle used from a savepoint joins the innermost scope of this task.
+    @TaskLocal private static var children: [ObjectIdentifier: TransactionContext] = [:]
+
+    private var current: TransactionContext {
+        var scope = self
+        while let child = Self.children[ObjectIdentifier(scope.access)] { scope = child }
+        return scope
+    }
+
+    fileprivate var inSavepoint: Bool { current.access !== access }
 
     init(connection: PostgresConnection, instrumentation: QueryInstrumentation) {
         self.init(connection: connection, instrumentation: instrumentation, lifetime: TransactionLifetime(parent: nil))
@@ -666,24 +618,32 @@ public struct TransactionContext: Sendable {
     /// A nested transaction: a savepoint, with the errors `transaction` throws. The context
     /// `work` receives stops working when the savepoint ends.
     func savepoint<T: Sendable>(
-        named name: String,
-        _ work: (TransactionContext) async throws -> T
+        wrappingErrors: Bool = false,
+        _ work: @Sendable (TransactionContext) async throws -> T
     ) async throws -> T {
-        let name = name.quoted
-        let scope = scope()
-        try await scope.execute("SAVEPOINT \(name)")
-        do {
-            let result = try await work(scope)
-            _ = try await scope.end("RELEASE SAVEPOINT \(name)").get()
-            return result
-        } catch {
-            scope.invalidate()
+        let parent = current
+        return try await parent.access.withConnection {
+            let name = "spectro_sp_\(UUID().uuidString)".quoted
+            let scope = parent.scope()
+            _ = try await parent.run("SAVEPOINT \(name)").get()
             do {
-                try await execute("ROLLBACK TO SAVEPOINT \(name)")
-            } catch let rollbackError {
-                throw SpectroError.transactionAndRollbackFailed(original: error, rollback: rollbackError)
+                var children = Self.children
+                children[ObjectIdentifier(parent.access)] = scope
+                let result = try await Self.$children.withValue(children) { try await work(scope) }
+                scope.invalidate()
+                _ = try await parent.run("RELEASE SAVEPOINT \(name)").get()
+                return result
+            } catch {
+                scope.invalidate()
+                do {
+                    _ = try await parent.run("ROLLBACK TO SAVEPOINT \(name)").get()
+                    _ = try await parent.run("RELEASE SAVEPOINT \(name)").get()
+                } catch let rollbackError {
+                    throw SpectroError.transactionAndRollbackFailed(original: error, rollback: rollbackError)
+                }
+                if wrappingErrors { throw SpectroError.transactionFailed(underlying: error) }
+                throw error
             }
-            throw SpectroError.transactionFailed(underlying: error)
         }
     }
 
@@ -700,7 +660,10 @@ public struct TransactionContext: Sendable {
         mapper: @Sendable @escaping (PostgresRow) throws -> T
     ) async throws -> [T] {
         do {
-            return try await run(sql, parameters).get().map(mapper)
+            let scope = current
+            return try await scope.access.withConnection {
+                try await scope.run(sql, parameters).get().map(mapper)
+            }
         } catch let error as SpectroError where error.isNoActiveTransaction {
             throw error
         } catch {
@@ -710,6 +673,29 @@ public struct TransactionContext: Sendable {
 
     public func execute(_ sql: String, _ parameters: [PostgresData] = []) async throws {
         _ = try await query(sql, parameters) { _ in () }
+    }
+}
+
+/// Statements and child savepoints take turns on their parent's connection. Each child
+/// has its own queue so its statements can run for the duration of its parent's reservation.
+private actor TransactionAccess {
+    private var waiters: [CheckedContinuation<Void, Never>]?
+
+    func withConnection<T: Sendable>(_ body: @Sendable () async throws -> T) async rethrows -> T {
+        if waiters != nil {
+            await withCheckedContinuation { waiters?.append($0) }
+        } else {
+            waiters = []
+        }
+        defer {
+            if let next = waiters?.first {
+                waiters?.removeFirst()
+                next.resume()
+            } else {
+                waiters = nil
+            }
+        }
+        return try await body()
     }
 }
 
