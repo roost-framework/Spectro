@@ -302,15 +302,13 @@ public actor DatabaseConnection {
         // `work` runs in the caller's task, so cancelling the caller cancels it. A cancelled
         // caller never commits, even if `work` finished: its statements are rolled back.
         let result: T
+        let command: String
         do {
             result = try await bound(binding) { try await work(context) }
             try Task.checkCancellation()
             // Statements already sent precede the commit; later ones throw.
             openBindings.remove(binding.id)
-            let commit = try await context.end("COMMIT").get()
-            guard commit.metadata.command == "COMMIT" else {
-                throw SpectroError.databaseError(reason: "PostgreSQL ended the transaction with \(commit.metadata.command)")
-            }
+            command = try await context.end("COMMIT").get().metadata.command
         } catch {
             openBindings.remove(binding.id)
             do {
@@ -322,6 +320,9 @@ public actor DatabaseConnection {
                 throw SpectroError.transactionAndRollbackFailed(original: error, rollback: rollbackError)
             }
             throw SpectroError.transactionFailed(underlying: error)
+        }
+        guard command == "COMMIT" else {
+            throw SpectroError.transactionFailed(underlying: SpectroError.databaseError(reason: "PostgreSQL ended the transaction with \(command)"))
         }
         return result
     }
