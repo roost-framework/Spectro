@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `Changeset.scoped(_:to:)` binds the owner on insert and checks it on
+  update, including empty edits, prepared changes and optimistic locking.
 - Grouped queries and queries with `HAVING` reject `updateAll` and `deleteAll` before writing.
 - Nested transactions and savepoints reserve their connection through both repository handles. Transactions report an error when PostgreSQL rolls back at commit, and multi-batch `insertAll` rolls back all batches together.
 - Batches of composed queries preserve repeated rows. Reading SQL NULL into a required field raises a decoding error. Direct relationship loaders accept the foreign key's Swift name or declared column.

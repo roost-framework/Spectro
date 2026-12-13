@@ -146,7 +146,8 @@ struct RepoOperations: Sendable {
         _ schema: T.Type,
         id: some PrimaryKeyType,
         changes: [String: any Sendable],
-        lock: (column: String, value: PostgresData)? = nil
+        lock: (column: String, value: PostgresData)? = nil,
+        scope: (column: String, owner: any PrimaryKeyType)? = nil
     ) async throws -> T {
         let metadata = await SchemaRegistry.shared.register(schema)
 
@@ -165,13 +166,14 @@ struct RepoOperations: Sendable {
             guard knownColumns.contains(dbColumn) else {
                 throw SpectroError.invalidSchema(reason: "Unknown column '\(column)' on \(T.self)")
             }
+            if dbColumn == scope?.column { continue }
             written.insert(dbColumn)
             setClause.append("\(dbColumn.quoted) = $\(paramIndex)")
             values.append(try SchemaMapper.convertToPostgresData(value))
             paramIndex += 1
         }
         // Like Ecto's timestamps(), an update that changes something sets updatedAt, unless it is changed.
-        if !changes.isEmpty,
+        if !written.isEmpty,
            let stamp = metadata.fields.first(where: { $0.isTimestamp && $0.name == "updatedAt" }),
            !written.contains(stamp.databaseName) {
             setClause.append("\(stamp.databaseName.quoted) = $\(paramIndex)")
@@ -182,19 +184,21 @@ struct RepoOperations: Sendable {
         values.append(id.toPostgresData())
 
         var whereClause = "\(primaryKey.snakeCase().quoted) = $\(paramIndex)"
+        if let scope {
+            values.append(scope.owner.toPostgresData())
+            whereClause += " AND \(scope.column.quoted) = $\(values.count)"
+        }
         if let lock {
             values.append(lock.value)
-            whereClause += " AND \(lock.column.quoted) = $\(paramIndex + 1)"
+            whereClause += " AND \(lock.column.quoted) = $\(values.count)"
         }
         // A soft-deleted record is absent here, as in get().
         if let sdf = metadata.softDeleteField { whereClause += " AND \(sdf.quoted) IS NULL" }
 
-        let sql = """
-            UPDATE \(metadata.tableName.quoted)
-            SET \(setClause.joined(separator: ", "))
-            WHERE \(whereClause)
-            RETURNING *
-            """
+        // A no-op still needs to check current ownership and soft deletion.
+        let sql = setClause.isEmpty
+            ? "SELECT * FROM \(metadata.tableName.quoted) WHERE \(whereClause)"
+            : "UPDATE \(metadata.tableName.quoted) SET \(setClause.joined(separator: ", ")) WHERE \(whereClause) RETURNING *"
 
         guard let row = try await rows(sql, values).first else {
             if lock != nil { throw SpectroError.staleRecord(schema: metadata.tableName, id: String(describing: id)) }
@@ -233,6 +237,17 @@ struct RepoOperations: Sendable {
 
     // MARK: - Changesets
 
+    private func scope<T: Schema>(of changeset: Changeset<T>, in metadata: SchemaMetadata) throws
+        -> (column: String, owner: any PrimaryKeyType)? {
+        guard let scope = changeset.writeScope else { return nil }
+        guard let field = metadata.fields.first(where: { $0.name == scope.field }),
+              !field.isPrimaryKey, !field.isTimestamp, !field.isSoftDelete,
+              changeset.lockField != field.name else {
+            throw SpectroError.invalidField(schema: metadata.tableName, field: scope.field)
+        }
+        return (field.databaseName, scope.owner)
+    }
+
     func insert<T: Schema>(_ changeset: Changeset<T>) async throws -> T {
         let changes = try changeset.changesForWrite()
         try changeset.validateConstraintDeclarations()
@@ -240,13 +255,19 @@ struct RepoOperations: Sendable {
         let metadata = await SchemaRegistry.shared.register(T.self)
         let knownColumns = Set(metadata.fields.map { $0.databaseName })
 
+        let scope = try scope(of: changeset, in: metadata)
         var columns: [String] = []
         var values: [PostgresData] = []
+        if let scope {
+            columns.append(scope.column)
+            values.append(scope.owner.toPostgresData())
+        }
         for (field, value) in changes {
             let dbColumn = metadata.fields.first { $0.name == field }?.databaseName ?? field.snakeCase()
             guard knownColumns.contains(dbColumn) else {
                 throw SpectroError.invalidSchema(reason: "Unknown column '\(field)' on \(T.self)")
             }
+            if dbColumn == scope?.column { continue }
             columns.append(dbColumn)
             values.append(try SchemaMapper.convertToPostgresData(value))
         }
@@ -301,9 +322,8 @@ struct RepoOperations: Sendable {
             changes[field] = version + 1
             lock = (column, PostgresData(int: version))
         }
-        guard !changes.isEmpty else {
-            return existingData
-        }
+        let scope = try scope(of: changeset, in: metadata)
+        guard !changes.isEmpty || scope != nil else { return existingData }
 
         guard let pkFieldName = metadata.primaryKeyField else {
             throw SpectroError.invalidSchema(reason: "Schema \(T.self) has no primary key field")
@@ -316,7 +336,7 @@ struct RepoOperations: Sendable {
         }
 
         do {
-            return try await update(T.self, id: id, changes: changes, lock: lock)
+            return try await update(T.self, id: id, changes: changes, lock: lock, scope: scope)
         } catch let error as SpectroError {
             throw changeset.constraintFailure(for: error) ?? error
         }

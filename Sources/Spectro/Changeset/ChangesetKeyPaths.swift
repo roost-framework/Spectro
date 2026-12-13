@@ -24,6 +24,18 @@ extension Changeset {
         cast(data, params: params, permitted: fields.map(fieldName))
     }
 
+    /// Bind an insert or update to a trusted owner. Inserts set this column and updates
+    /// match it alongside the primary key, ignoring any attempted change of ownership.
+    /// The scope applies to the parent write. Association callbacks must authorize their own rows.
+    public func scoped<Owner: PrimaryKeyType>(_ field: KeyPath<T, Owner>, to owner: Owner) throws -> Self {
+        guard let name = T._keyPathToColumn[field] else {
+            throw SpectroError.invalidField(schema: String(describing: T.self), field: Self.fieldName(field))
+        }
+        var copy = self
+        copy.writeScope = (name, owner)
+        return copy
+    }
+
     /// The pending change of a field; `nil` without one, or for a change to `nil`.
     public func getChange<V>(_ field: KeyPath<T, V>) -> V? {
         typed(getChange(Self.fieldName(field)))

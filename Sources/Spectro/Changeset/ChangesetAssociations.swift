@@ -400,7 +400,10 @@ extension Changeset {
     func prepared(using repo: any Repo) async throws -> Changeset<T> {
         guard isValid else { return self }
         var changeset = self
-        for prepare in preparations { changeset = try await prepare(changeset, repo) }
+        for prepare in preparations {
+            changeset = try await prepare(changeset, repo)
+            if let writeScope { changeset.writeScope = writeScope }
+        }
         return changeset
     }
 

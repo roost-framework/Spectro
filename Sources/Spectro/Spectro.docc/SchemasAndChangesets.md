@@ -135,4 +135,23 @@ Every field name also has a key path form, such as `Changeset.cast(nil, params: 
 
 `optimisticLock(_:)` guards an update against concurrent ones: it increments an integer version field, `lockVersion` by default, and throws `SpectroError.staleRecord` when the row no longer holds the loaded version.
 
+### Restrict a write to its owner
+
+Bind the authenticated owner's key to the changeset. Keep the owner out of the
+list of fields that a request may change.
+
+```swift
+let edit = try Changeset(data: bookmark)
+    .putChange(\.title, title)
+    .validateRequired(\.title)
+    .scoped(\.userId, to: currentUser.id)
+let saved = try await repo.update(edit)
+```
+
+On insert the scope supplies the owner. On update the owner joins the primary
+key in the SQL predicate, including when a preparation replaces the changeset.
+An empty edit rechecks the row without changing its timestamps. Missing and
+foreign rows throw `SpectroError.notFound`, or `SpectroError.staleRecord` when
+using an optimistic lock. Scope reads and writes to related records separately.
+
 For related models and efficient loading, continue with <doc:QueriesAndRelationships>.

@@ -48,6 +48,9 @@ public struct Changeset<T: Schema>: Sendable {
 
     private var constraintDeclarations: [ConstraintDeclaration] = []
 
+    /// An owner restriction is independent of submitted fields and preparation hooks.
+    var writeScope: (field: String, owner: any PrimaryKeyType)?
+
     /// The version field of `optimisticLock(_:)`.
     private(set) var lockField: String?
 
