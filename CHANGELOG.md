@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.2.0 — 2026-12-13
+
 - `Changeset.scoped(_:to:)` binds the owner on insert and checks it on
   update, including empty edits, prepared changes and optimistic locking.
 - Grouped queries and queries with `HAVING` reject `updateAll` and `deleteAll` before writing.
