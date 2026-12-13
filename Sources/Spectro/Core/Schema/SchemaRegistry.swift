@@ -29,11 +29,13 @@ public struct FieldInfo: Sendable {
     public let isTimestamp: Bool
     public let isNullable: Bool
     public let isSoftDelete: Bool
+    public let requiredOnWrite: Bool
     /// The stored Swift type, without `Optional` for nullable columns.
     public let valueType: any DatabaseValue.Type
 
     init(name: String, databaseName: String, valueType: any DatabaseValue.Type, isPrimaryKey: Bool = false,
-         isForeignKey: Bool = false, isTimestamp: Bool = false, isNullable: Bool = false, isSoftDelete: Bool = false) {
+         isForeignKey: Bool = false, isTimestamp: Bool = false, isNullable: Bool = false, isSoftDelete: Bool = false,
+         requiredOnWrite: Bool = false) {
         self.name = name
         self.databaseName = databaseName
         self.fieldType = valueType.fieldType
@@ -42,6 +44,7 @@ public struct FieldInfo: Sendable {
         self.isTimestamp = isTimestamp
         self.isNullable = isNullable
         self.isSoftDelete = isSoftDelete
+        self.requiredOnWrite = requiredOnWrite
         self.valueType = valueType
     }
 
@@ -124,7 +127,7 @@ public actor SchemaRegistry {
             let stored = type(of: col).storedType
             let wrapped = (stored as? any OptionalDatabaseValue.Type)?.wrappedValueType
             return FieldInfo(name: fieldName, databaseName: col.columnName ?? defaultDBName,
-                             valueType: wrapped ?? stored, isNullable: wrapped != nil)
+                             valueType: wrapped ?? stored, isNullable: wrapped != nil, requiredOnWrite: col.required)
 
         case is Timestamp:
             return FieldInfo(name: fieldName, databaseName: defaultDBName, valueType: Date.self, isTimestamp: true)

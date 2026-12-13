@@ -70,6 +70,9 @@ public struct Changeset<T: Schema>: Sendable {
     /// The action this changeset represents — useful for conditional validation.
     public let action: Action?
 
+    // Materialize dynamic defaults once so validation and insertion agree.
+    let insertDefaults: T?
+
     // MARK: - Action
 
     public enum Action: String, Sendable {
@@ -92,6 +95,7 @@ public struct Changeset<T: Schema>: Sendable {
         self.errors = errors
         self.permitted = permitted
         self.action = action
+        insertDefaults = data == nil && action != .update && !T._fieldsWithWrittenDefaults.isEmpty ? T() : nil
     }
 
     // MARK: - Cast
@@ -145,7 +149,7 @@ public struct Changeset<T: Schema>: Sendable {
     }
 
     /// Get the effective value for a field: the pending change if present,
-    /// otherwise the original value from `data` via Mirror reflection.
+    /// otherwise the stored value or a declared insert default.
     ///
     /// Returns `Any?` rather than `(any Sendable)?` because Mirror erases
     /// types to `Any`, and Swift 6 disallows conditional casts to `Sendable`.
@@ -153,7 +157,9 @@ public struct Changeset<T: Schema>: Sendable {
         if let change = changes[field] {
             return change
         }
-        guard let data = data else { return nil }
+        guard let data = data ?? (T._fieldsWithWrittenDefaults.contains(field) ? insertDefaults : nil) else {
+            return nil
+        }
         return extractFieldValue(from: data, named: field)
     }
 
@@ -286,14 +292,19 @@ public struct Changeset<T: Schema>: Sendable {
 
     /// Validate that the given fields have non-nil, non-empty values (either in changes or data).
     ///
+    func valueForValidation(_ field: String) -> Any? {
+        guard let value = getField(field), !isNilAny(value) else { return nil }
+        if let text = value as? String, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return nil
+        }
+        return value
+    }
+
     /// Like Ecto's `validate_required`, this rejects both nil values and empty/whitespace-only strings.
     public func validateRequired(_ fields: [String]) -> Changeset<T> {
         var copy = self
-        for field in fields {
-            let value = copy.getField(field)
-            if value == nil || isNilAny(value!) {
-                copy.errors[field, default: []].append("can't be blank")
-            } else if let str = value as? String, str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        for field in fields where valueForValidation(field) == nil {
+            if copy.errors[field]?.contains("can't be blank") != true {
                 copy.errors[field, default: []].append("can't be blank")
             }
         }
@@ -307,7 +318,7 @@ public struct Changeset<T: Schema>: Sendable {
         max: Int? = nil,
         is exact: Int? = nil
     ) -> Changeset<T> {
-        guard let value = getField(field) else { return self }
+        guard let value = valueForValidation(field) else { return self }
         guard let str = value as? String else { return self }
 
         var copy = self
@@ -331,7 +342,7 @@ public struct Changeset<T: Schema>: Sendable {
 
     /// Validate that a string field matches a regex pattern.
     public func validateFormat(_ field: String, pattern: String, message: String? = nil) -> Changeset<T> {
-        guard let value = getField(field) else { return self }
+        guard let value = valueForValidation(field) else { return self }
         guard let str = value as? String else { return self }
 
         let regex = try? NSRegularExpression(pattern: pattern)
@@ -349,7 +360,7 @@ public struct Changeset<T: Schema>: Sendable {
 
     /// Validate that a field's value is one of the allowed values.
     public func validateInclusion(_ field: String, in allowed: [any Sendable], message: String? = nil) -> Changeset<T> {
-        guard let value = getField(field) else { return self }
+        guard let value = valueForValidation(field) else { return self }
         if !allowed.contains(where: { sameValue(value, $0) }) {
             var copy = self
             copy.errors[field, default: []].append(message ?? "is invalid")
@@ -360,7 +371,7 @@ public struct Changeset<T: Schema>: Sendable {
 
     /// Validate that a field's value is NOT one of the disallowed values.
     public func validateExclusion(_ field: String, in disallowed: [any Sendable], message: String? = nil) -> Changeset<T> {
-        guard let value = getField(field) else { return self }
+        guard let value = valueForValidation(field) else { return self }
         if disallowed.contains(where: { sameValue(value, $0) }) {
             var copy = self
             copy.errors[field, default: []].append(message ?? "is reserved")
@@ -378,7 +389,7 @@ public struct Changeset<T: Schema>: Sendable {
         lessThanOrEqualTo: Double? = nil,
         equalTo: Double? = nil
     ) -> Changeset<T> {
-        guard let value = getField(field) else { return self }
+        guard let value = valueForValidation(field) else { return self }
         if let num = toDecimal(value) {
             return checkNumber(field, num, Self.decimal, greaterThan, greaterThanOrEqualTo, lessThan, lessThanOrEqualTo, equalTo)
         }
@@ -415,7 +426,7 @@ public struct Changeset<T: Schema>: Sendable {
     ///
     /// Return `nil` from the closure if valid, or an error message string if invalid.
     public func validateCustom(_ field: String, _ check: @Sendable (Any) -> String?) -> Changeset<T> {
-        guard let value = getField(field) else { return self }
+        guard let value = valueForValidation(field) else { return self }
         if let message = check(value) {
             var copy = self
             copy.errors[field, default: []].append(message)
@@ -520,7 +531,7 @@ public struct Changeset<T: Schema>: Sendable {
 
     /// The record with the changes applied, valid or not.
     func applied() throws -> T {
-        let base = data ?? T()
+        let base = data ?? insertDefaults ?? T()
         var values: [String: Any] = [:]
         for field in SchemaRegistry.extractMetadata(from: T.self).fields {
             values[field.name] = changes[field.name] ?? extractFieldValue(from: base, named: field.name)

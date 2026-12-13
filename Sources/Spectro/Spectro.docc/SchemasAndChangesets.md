@@ -46,6 +46,29 @@ struct Listing {
 
 ``Column`` stores any ``DatabaseValue``, Spectro's counterpart of `Ecto.Type`: the scalar types above, `Decimal` as `numeric`, `Data` as `bytea`, arrays as PostgreSQL arrays, `[String: Value]` dictionaries and ``JSONBValue`` types as `jsonb`, raw-value enums as their raw value, and `Optional` of any of them as a nullable column. A `String` raw value fits text, varchar, and PostgreSQL enum columns. Changesets cast input to these types, such as `"12.50"` to a `Decimal` or a JSON object to an `Address`. Dates in `jsonb` values are stored as ISO 8601 strings with milliseconds, as Ecto does. Conform another type by implementing `toPostgresData()` and `fromPostgresData(_:)`.
 
+### Require an explicit enum choice
+
+Use a Swift default such as `.draft` when it represents a real choice. When a
+membership has no role until someone picks one, allow the draft to start unset.
+
+```swift
+enum Role: String, Codable, DatabaseValue { case member, admin }
+
+@Schema("memberships")
+struct Membership {
+    @ID var id: UUID
+    @Column(required: true) var role: Role?
+}
+
+let draft = Changeset<Membership>.cast(nil, params: params, permitting: \.role)
+    .validateRequired(\.role)
+```
+
+The optional type represents the draft. The explicit validation shows errors
+before saving. Spectro also rejects an unset role when inserting a record or
+changeset and when clearing the role on update. Add a `NOT NULL` constraint
+in the migration to cover SQL, bulk updates and other clients.
+
 ### Cast permitted input
 
 ```swift
@@ -68,6 +91,15 @@ let user = try await repo.insert(changeset)
 ```
 
 ``Changeset`` is immutable: casting and each validator return a new value. Unknown or unpermitted fields, such as `admin` above, are ignored. Invalid field types are recorded as errors. Use Swift property names in changesets; repositories honor custom SQL column mappings such as `email_address`.
+
+An absent input leaves the stored value or a declared Swift default available
+to validation. A default such as `UUID()` is evaluated for the draft and reused
+on insert. Neither the empty initializer's placeholders nor a database default
+can satisfy `validateRequired`. To rely on a SQL default, omit the column and
+let PostgreSQL supply it at insertion. A submitted value takes precedence.
+Length, format, inclusion, exclusion and custom field checks skip empty and
+whitespace-only strings. Require presence separately. These checks leave the
+input unchanged for redisplay.
 
 Inspect `isValid` and `errors` before presenting validation feedback. ``ChangesetErrors`` provides a serializable error representation. Database constraints remain necessary for invariants such as uniqueness under concurrent writes.
 

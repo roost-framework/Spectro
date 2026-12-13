@@ -160,3 +160,54 @@ struct ChangesetDefaultsTests {
     }
 }
 }
+
+@Schema("draft_memberships")
+struct DraftMembership {
+    @ID var id: UUID
+    @Column(required: true) var role: KeyPathRole?
+    @Column var token: UUID = UUID()
+}
+
+@Test func declaredDefaultsAreStableAndPlaceholdersAreAbsent() throws {
+    let draft = Changeset<DraftArticle>().validateRequired(\.status, \.views)
+    #expect(draft.errors == ["views": ["can't be blank"]])
+    #expect(draft.getField("status") as? String == "draft")
+    let membership = Changeset<DraftMembership>()
+    let token = try #require(membership.getField("token") as? UUID)
+    #expect(try membership.applyToInstance().token == token)
+}
+
+@Test func blankTextOnlyFailsPresence() {
+    let draft = Changeset<DraftArticle>(changes: ["title": " \n "])
+        .validateFormat(\.title, pattern: "https?://")
+        .validateRequired(\.title)
+        .validateLength(\.title, min: 10)
+        .validateCustom(\.title) { _ in "invalid URL" }
+        .validateRequired(\.title)
+    #expect(draft.errors(on: \.title) == ["can't be blank"])
+}
+
+extension DatabaseIntegrationTests {
+    @Test func requiredEnumHasNoImplicitRole() async throws {
+        let repo = try await TestDatabase.sharedRepo()
+        try await repo.executeRawSQL("DROP TABLE IF EXISTS draft_memberships")
+        try await repo.executeRawSQL("""
+            CREATE TABLE draft_memberships (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), role TEXT, token UUID)
+            """)
+        let empty = DraftMembership()
+        #expect(empty.role == nil)
+        await #expect(throws: SpectroError.self) { _ = try await repo.insert(empty) }
+        let draft = Changeset<DraftMembership>()
+        do {
+            _ = try await repo.insert(draft)
+            Issue.record("Saved a draft with no role")
+        } catch SpectroError.changesetFailed(let errors, _) {
+            #expect(errors.errors["role"] == ["can't be blank"])
+        }
+        let saved = try await repo.insert(draft.putChange("role", value: KeyPathRole.member))
+        #expect(saved.role == .member)
+        #expect(saved.token == draft.getField("token") as? UUID)
+        let clear = Changeset(data: saved, changes: ["role": Optional<KeyPathRole>.none as any Sendable])
+        await #expect(throws: SpectroError.self) { _ = try await repo.update(clear) }
+    }
+}

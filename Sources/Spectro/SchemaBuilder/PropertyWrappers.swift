@@ -44,12 +44,15 @@ public struct Column<T: DatabaseValue>: Sendable, ColumnNameOverridable {
     public var wrappedValue: T
     public let columnName: String?
 
-    public init(wrappedValue: T) {
-        self.wrappedValue = wrappedValue
-        self.columnName = nil
+    /// Allow an unset draft value but require a value when saving the record.
+    public let required: Bool
+
+    public init(_ columnName: String? = nil, required: Bool) where T: ExpressibleByNilLiteral {
+        self.init(wrappedValue: nil, columnName, required: required)
     }
 
-    public init(wrappedValue: T, _ columnName: String) {
+    public init(wrappedValue: T, _ columnName: String? = nil, required: Bool = false) {
+        self.required = required
         self.wrappedValue = wrappedValue
         self.columnName = columnName
     }
@@ -57,6 +60,7 @@ public struct Column<T: DatabaseValue>: Sendable, ColumnNameOverridable {
 
 /// A `@Column` whose type schema metadata can read and decode.
 protocol DatabaseColumnWrapper {
+    var required: Bool { get }
     var columnName: String? { get }
     static var storedType: any DatabaseValue.Type { get }
 }

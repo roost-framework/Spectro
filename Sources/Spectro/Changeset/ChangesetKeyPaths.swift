@@ -121,7 +121,7 @@ extension Changeset {
     /// error message, or `nil` when the value is valid.
     public func validateCustom<V>(_ field: KeyPath<T, V>, _ check: @Sendable (V) -> String?) -> Changeset<T> {
         let name = Self.fieldName(field)
-        guard let value = getField(name), !isNilAny(value), let typed = value as? V, let message = check(typed) else { return self }
+        guard let value = valueForValidation(name), let typed = value as? V, let message = check(typed) else { return self }
         return addError(name, message: message)
     }
 

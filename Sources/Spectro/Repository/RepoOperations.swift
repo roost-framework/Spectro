@@ -249,10 +249,10 @@ struct RepoOperations: Sendable {
     }
 
     func insert<T: Schema>(_ changeset: Changeset<T>) async throws -> T {
-        let changes = try changeset.changesForWrite()
-        try changeset.validateConstraintDeclarations()
-
         let metadata = await SchemaRegistry.shared.register(T.self)
+        let required = metadata.fields.filter { $0.requiredOnWrite && $0.name != changeset.writeScope?.field }
+        let changes = try changeset.validateRequired(required.map(\.name)).changesForWrite()
+        try changeset.validateConstraintDeclarations()
         let knownColumns = Set(metadata.fields.map { $0.databaseName })
 
         let scope = try scope(of: changeset, in: metadata)
@@ -277,7 +277,7 @@ struct RepoOperations: Sendable {
         // anything else, and the primary key, is left to the database.
         let now = Date().toPostgresData()
         let defaults = T._fieldsWithWrittenDefaults
-        let base = defaults.isEmpty ? nil : changeset.data ?? T()
+        let base = defaults.isEmpty ? nil : changeset.data ?? changeset.insertDefaults ?? T()
         for field in metadata.fields where !field.isPrimaryKey && !field.isSoftDelete && !columns.contains(field.databaseName) {
             if field.isTimestamp && ["insertedAt", "createdAt", "updatedAt"].contains(field.name) {
                 columns.append(field.databaseName)
@@ -308,9 +308,10 @@ struct RepoOperations: Sendable {
             )
         }
 
-        var changes = try changeset.changesForWrite()
-        try changeset.validateConstraintDeclarations()
         let metadata = await SchemaRegistry.shared.register(T.self)
+        let required = metadata.fields.filter { $0.requiredOnWrite && changeset.changes[$0.name] != nil }
+        var changes = try changeset.validateRequired(required.map(\.name)).changesForWrite()
+        try changeset.validateConstraintDeclarations()
 
         var lock: (column: String, value: PostgresData)?
         if let field = changeset.lockField {

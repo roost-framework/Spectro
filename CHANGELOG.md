@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Changeset validation sees declared Swift defaults, including the same dynamic
+  default later written on insert. Presence errors no longer stack with format,
+  length, membership or custom checks on blank text.
+- `@Column(required: true)` lets an optional enum start unset. Changeset and
+  record writes reject a missing value. Keep `NOT NULL` in the migration.
+
 ## 4.2.0 — 2026-12-13
 
 - `Changeset.scoped(_:to:)` binds the owner on insert and checks it on

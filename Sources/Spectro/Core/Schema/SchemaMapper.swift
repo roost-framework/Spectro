@@ -33,7 +33,11 @@ public struct SchemaMapper {
             if field.isSoftDelete { continue }
 
             if let value = extractPropertyWrapperValue(child.value) {
-                data[field.databaseName] = try convertToPostgresData(value)
+                let encoded = try convertToPostgresData(value)
+                if field.requiredOnWrite && encoded.value == nil {
+                    throw SpectroError.validationError(field: fieldName, errors: ["can't be blank"])
+                }
+                data[field.databaseName] = encoded
             }
         }
 
