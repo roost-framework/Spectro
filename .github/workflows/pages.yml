@@ -37,6 +37,7 @@ jobs:
         run: |
           node --check website/script.js
           python3 website/check.py
+          python3 website/stamp_release.py --self-test
 
   # Each release carries its documentation as an asset, so deploys never rebuild old versions.
   release-docs:
@@ -93,6 +94,11 @@ jobs:
           mkdir -p _site
           cp website/index.html website/404.html website/style.css website/script.js website/robots.txt website/sitemap.xml website/.nojekyll _site/
           cp -R website/assets _site/assets
+      # The page carries fallback versions; show each package's latest stable release instead.
+      - name: Write the latest release versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 website/stamp_release.py _site/index.html
       - name: Select the newest installed Xcode
         run: echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)/Contents/Developer" >> "$GITHUB_ENV"
       - name: Publish each release's documentation
