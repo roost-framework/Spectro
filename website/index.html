@@ -3,29 +3,51 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f0f4fa" />
-    <meta
-      name="description"
-      content="Spectro is a PostgreSQL ORM for Swift, inspired by Ecto: property-wrapper schemas, immutable queries, changesets, and preloading. Part of the Roost family."
-    />
-    <title>Spectro. — Your data, in plain Swift.</title>
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0c0d10" />
+    <title>Spectro — PostgreSQL ORM for Swift</title>
+    <meta name="description" content="Spectro maps Swift structs to PostgreSQL tables. Composable queries, changesets that check input, preloading without N+1, transactions and Swift migrations." />
     <link rel="canonical" href="https://roost-framework.github.io/Spectro/" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Spectro. — Your data, in plain Swift." />
-    <meta
-      property="og:description"
-      content="A PostgreSQL ORM for Swift, inspired by Ecto."
-    />
+    <meta property="og:site_name" content="Spectro" />
+    <meta property="og:title" content="Spectro — PostgreSQL ORM for Swift" />
+    <meta property="og:description" content="Spectro maps Swift structs to PostgreSQL tables. Composable queries, changesets that check input, preloading without N+1, transactions and Swift migrations." />
     <meta property="og:url" content="https://roost-framework.github.io/Spectro/" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="https://roost-framework.github.io/Spectro/assets/index-social.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Spectro — Your data, in plain Swift" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Spectro — PostgreSQL ORM for Swift" />
+    <meta name="twitter:description" content="Spectro maps Swift structs to PostgreSQL tables. Composable queries, changesets that check input, preloading without N+1, transactions and Swift migrations." />
+    <meta name="twitter:image" content="https://roost-framework.github.io/Spectro/assets/index-social.png" />
+    <meta name="twitter:image:alt" content="Spectro — Your data, in plain Swift" />
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebPage",
+      "name": "Spectro — PostgreSQL ORM for Swift",
+      "url": "https://roost-framework.github.io/Spectro/",
+      "description": "Spectro maps Swift structs to PostgreSQL tables. Composable queries, changesets that check input, preloading without N+1, transactions and Swift migrations.",
+      "inLanguage": "en",
+      "image": "https://roost-framework.github.io/Spectro/assets/index-social.png",
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "Spectro",
+        "url": "https://roost-framework.github.io/Spectro/"
+      },
+      "about": {
+        "@type": "SoftwareSourceCode",
+        "name": "Spectro",
+        "codeRepository": "https://github.com/roost-framework/Spectro",
+        "programmingLanguage": "Swift",
+        "url": "https://roost-framework.github.io/Spectro/"
+      }
+    }
+    </script>
+    <script src="assets/theme.js"></script>
     <link rel="icon" type="image/svg+xml" href="assets/mark.svg" />
-    <link
-      rel="preload"
-      href="assets/fonts/manrope.ttf"
-      as="font"
-      type="font/ttf"
-      crossorigin
-    />
+    <link rel="preload" href="assets/fonts/manrope.ttf" as="font" type="font/ttf" crossorigin />
     <link rel="stylesheet" href="style.css" />
     <script src="script.js" defer></script>
   </head>
@@ -33,62 +55,63 @@
     <a class="skip-link" href="#main">Skip to content</a>
     <header class="site-header wrap">
       <a class="brand" href="./" aria-label="Spectro home"
-        ><img src="assets/mark.svg" width="42" height="42" alt="" /><span
-          >spectro<span class="accent">.</span></span
+        ><img src="assets/mark.svg" width="38" height="38" alt="" /><span
+          >spectro<span class="orange">.</span></span
         ></a
       >
       <nav aria-label="Main navigation">
+        <a href="#quickstart">Quickstart</a>
+        <a href="#tour">Tour</a>
         <a href="#features">Features</a>
-        <a href="#example">Example</a>
-        <a href="#install">Install</a>
         <a href="https://roost-framework.github.io/Spectro/docs/">Docs</a>
         <a class="nav-github" href="https://github.com/roost-framework/Spectro"
           >GitHub <span aria-hidden="true">↗</span></a
         >
+        <label class="theme-picker" hidden>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+            <path class="moon" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
+          </svg>
+          <select aria-label="Color theme" title="Color theme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
       </nav>
     </header>
+
     <main id="main">
-      <section class="hero wrap" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <a class="development" href="#family"
-            ><span class="status-dot" aria-hidden="true"></span> Part of the
-            Roost family <span aria-hidden="true">↓</span></a
-          >
-          <h1 id="hero-title">
-            Your data,<br />in plain Swift<span class="accent">.</span>
-          </h1>
-          <p class="hero-description">A PostgreSQL ORM that feels like Swift.</p>
-          <p class="hero-detail">
-            Inspired by Ecto. Property-wrapper schemas, queries you can reuse,
-            and changesets that check input before it reaches your database.
-          </p>
-          <div class="hero-actions">
-            <a class="button" href="#install"
-              >Get started <span aria-hidden="true">↓</span></a
-            >
-            <a class="text-link" href="https://github.com/roost-framework/Spectro"
-              >Explore the source <span aria-hidden="true">↗</span></a
-            >
+      <div class="masthead">
+        <section class="hero wrap" aria-labelledby="hero-title">
+          <div class="hero-copy">
+            <a class="development" href="https://github.com/roost-framework/Spectro/releases">
+              <span class="status-dot"></span> Spectro 4.2.0 <span>/</span> Swift 6.1+
+            </a>
+            <h1 id="hero-title">Your data, in<br /><em>plain Swift.</em></h1>
+            <p class="hero-detail">A PostgreSQL ORM for Swift. <code>@Schema</code> maps a struct to a table, queries are values you reuse, and changesets check input before it reaches the database.</p>
+            <div class="hero-actions">
+              <a class="button" href="#quickstart">Get started <span aria-hidden="true">↓</span></a>
+              <a class="button secondary" href="https://roost-framework.github.io/Spectro/docs/">Read the docs <span aria-hidden="true">↗</span></a>
+            </div>
+            <div class="install">
+              <code id="install-code">swift package add-dependency https://github.com/roost-framework/Spectro.git --from 4.2.0</code>
+              <button class="copy-button" data-copy="install-code" aria-label="Copy the SwiftPM command" hidden>Copy</button>
+            </div>
           </div>
-          <p class="hero-note">Spectro 2.1 · Swift 6 · PostgreSQL</p>
-        </div>
-        <div class="hello-window code-window">
-          <div class="window-bar">
-            <span
-              ><span class="file-dot" aria-hidden="true"></span> Users.swift</span
-            ><button
-              class="copy-button"
-              data-copy="hero-code"
-              hidden
-              aria-label="Copy the Spectro schema and query"
-            >
-              Copy <span aria-hidden="true">↗</span>
-            </button>
-          </div>
-          <pre
-            tabindex="0"
-            aria-label="A Spectro schema and query"
-          ><code id="hero-code"><span class="syn-key">import</span> Spectro
+        </section>
+      </div>
+
+      <section id="quickstart" class="wrap quickstart" aria-labelledby="quickstart-title">
+        <p class="eyebrow">01 / QUICKSTART</p>
+        <h2 id="quickstart-title">A table, a struct, a query<span class="orange">.</span></h2>
+        <div class="generator">
+          <div class="terminal-window">
+            <div class="window-bar">
+              <span><span class="file-dot" aria-hidden="true"></span>Users.swift</span>
+              <button class="copy-button" data-copy="quick-code" hidden aria-label="Copy the schema and query">Copy code</button>
+            </div>
+            <pre tabindex="0" aria-label="A Spectro schema and query"><code id="quick-code"><span class="syn-key">import</span> Spectro
 
 <span class="syn-attribute">@Schema</span>(<span class="syn-string">"users"</span>)
 <span class="syn-key">struct</span> <span class="syn-type">User</span> {
@@ -97,141 +120,59 @@
     <span class="syn-attribute">@Column</span> <span class="syn-key">var</span> email: <span class="syn-type">String</span>
 }
 
-<span class="syn-key">let</span> users = <span class="syn-key">try await</span> db.<span class="syn-call">repository</span>()
+<span class="syn-key">let</span> spectro = <span class="syn-key">try</span> <span class="syn-type">Spectro</span>(username: <span class="syn-string">"postgres"</span>,
+    password: <span class="syn-string">"postgres"</span>, database: <span class="syn-string">"app_dev"</span>)
+<span class="syn-key">let</span> users = <span class="syn-key">try await</span> spectro.<span class="syn-call">repository</span>()
     .<span class="syn-call">query</span>(<span class="syn-type">User</span>.<span class="syn-key">self</span>)
     .<span class="syn-call">where</span> { $0.email.<span class="syn-call">endsWith</span>(<span class="syn-string">"@acme.io"</span>) }
     .<span class="syn-call">orderBy</span>({ $0.name }, .asc)
     .<span class="syn-call">all</span>()</code></pre>
-          <div class="response-line">
-            <span>ORDER BY name ASC</span><span class="response-status">3 rows</span>
           </div>
-          <div class="hello-result">
-            <img src="assets/mark.svg" width="42" height="42" alt="" /><span
-              >Ada, Grace, Linus<span class="accent">.</span></span
-            >
-          </div>
-          <p class="window-caption">Typed rows, in the order you asked for.</p>
-        </div>
-      </section>
-      <section id="family" class="stack-strip wrap" aria-label="The Roost family">
-        <p class="stack-intro">
-          Part of Roost.<br /><strong>One Swift stack.</strong>
-        </p>
-        <a href="https://roost-framework.github.io/swift-roost/"
-          ><span class="stack-name"
-            >Roost <span aria-hidden="true">↗</span></span
-          ><span class="stack-detail"
-            >The web framework <span class="version">2.1</span></span
-          ></a
-        >
-        <a href="https://roost-framework.github.io/Nexus/"
-          ><span class="stack-name"
-            >Nexus <span aria-hidden="true">↗</span></span
-          ><span class="stack-detail"
-            >HTTP &amp; routing <span class="version">2.0</span></span
-          ></a
-        >
-        <a href="https://roost-framework.github.io/ESW/"
-          ><span class="stack-name">ESW <span aria-hidden="true">↗</span></span
-          ><span class="stack-detail"
-            >HTML, compiled to Swift <span class="version">1.6</span></span
-          ></a
-        >
-      </section>
-      <section
-        id="features"
-        class="framework-section wrap section-space"
-        aria-labelledby="features-title"
-      >
-        <div class="section-heading">
-          <p class="eyebrow">WHAT YOU GET</p>
-          <h2 id="features-title">
-            Typed from table<br />to result<span class="accent">.</span>
-          </h2>
-        </div>
-        <div class="framework-content">
-          <div class="principles">
-            <article>
-              <h3>Schemas from one macro.</h3>
-              <p>
-                @Schema generates initializers, row mapping, and Encodable
-                conformance at compile time from plain property-wrapper structs.
-              </p>
-            </article>
-            <article>
-              <h3>Queries are values.</h3>
-              <p>
-                Every where, join, and orderBy returns a new query, so you can
-                branch one and reuse it.
-              </p>
-            </article>
-          </div>
-          <div class="principles">
-            <article>
-              <h3>Changesets check the door.</h3>
-              <p>
-                Cast only the fields you permit, validate them, and insert or
-                update inside a transaction with clear errors.
-              </p>
-            </article>
-            <article>
-              <h3>Preloading without N+1.</h3>
-              <p>
-                Batch-load HasMany, HasOne, BelongsTo, and ManyToMany with a fixed
-                number of queries per relationship, not one per row.
-              </p>
-            </article>
+          <div class="list-preview">
+            <div class="window-bar"><span>app_dev / users</span><span class="ok">3 rows</span></div>
+            <div class="list-body">
+              <h3>[User]</h3>
+              <ul class="rows" aria-label="Query result">
+                <li>Ada Lovelace <small>ada@acme.io</small></li>
+                <li>Grace Hopper <small>grace@acme.io</small></li>
+                <li>Linus Pauling <small>linus@acme.io</small></li>
+              </ul>
+              <p><code>WHERE email LIKE $1 ORDER BY name ASC</code>. Values are always bound, never interpolated. <a href="#tour">Take the tour ↓</a></p>
+            </div>
           </div>
         </div>
+        <div class="run-notes">
+          <p>Use Swift 6.1+ on macOS 13+ or Linux, with a PostgreSQL server. Add the <code>SpectroKit</code> product to your target. <a href="https://github.com/roost-framework/Spectro#installation">Installation guide ↗</a></p>
+          <p>The <code>spectro</code> command creates databases and runs migrations. Install it with <code>mint install roost-framework/Spectro@4.2.0</code>. <a href="https://github.com/roost-framework/Spectro#cli-reference">CLI reference ↗</a></p>
+        </div>
       </section>
-      <section
-        id="example"
-        class="workflow-section section-space"
-        aria-labelledby="example-title"
-      >
+
+      <section id="tour" class="workflow-section section-space" aria-labelledby="tour-title">
         <div class="wrap">
           <div class="section-heading heading-row">
             <div>
-              <p class="eyebrow">A CLOSER LOOK</p>
-              <h2 id="example-title">
-                Model, query,<br />commit<span class="accent">.</span>
-              </h2>
+              <p class="eyebrow">02 / A CLOSER LOOK</p>
+              <h2 id="tour-title">Typed from table to result<span class="orange">.</span></h2>
             </div>
-            <p>Three short files. The whole idea.</p>
+            <p>Follow a blog’s users and posts from their schema to a transaction that rolls back.</p>
           </div>
           <div class="code-tour">
             <div class="tour-tabs" aria-label="Explore Spectro code">
-              <a class="tour-tab" href="#schema-panel" data-panel="schema-panel"
-                ><span>01</span> The schema</a
-              >
-              <a class="tour-tab" href="#query-panel" data-panel="query-panel"
-                ><span>02</span> The query</a
-              >
-              <a
-                class="tour-tab"
-                href="#transaction-panel"
-                data-panel="transaction-panel"
-                ><span>03</span> The transaction</a
-              >
+              <a class="tour-tab" href="#schema-panel" data-panel="schema-panel"><span>01</span>Schema</a>
+              <a class="tour-tab" href="#query-panel" data-panel="query-panel"><span>02</span>Query</a>
+              <a class="tour-tab" href="#preload-panel" data-panel="preload-panel"><span>03</span>Preload</a>
+              <a class="tour-tab" href="#changeset-panel" data-panel="changeset-panel"><span>04</span>Changeset</a>
+              <a class="tour-tab" href="#transaction-panel" data-panel="transaction-panel"><span>05</span>Transaction</a>
+              <a class="tour-tab" href="#migration-panel" data-panel="migration-panel"><span>06</span>Migration</a>
             </div>
             <section id="schema-panel" class="tour-panel">
               <div class="tour-explanation">
-                <h3>Columns you can see.</h3>
-                <p>
-                  Property wrappers name every column and relationship. The
-                  struct is the schema; there is no second file to keep in step.
-                </p>
+                <h3>The struct is the schema</h3>
+                <p>Property wrappers name every column and relationship. The macro writes the initializer, row mapping and Encodable conformance at compile time.</p>
                 <span class="source-label">Models.swift</span>
               </div>
               <div class="tour-code">
-                <button
-                  class="copy-button light-copy"
-                  data-copy="schema-code"
-                  hidden
-                  aria-label="Copy schema example"
-                >
-                  Copy
-                </button>
+                <button class="copy-button light-copy" data-copy="schema-code" hidden aria-label="Copy Schema code">Copy</button>
                 <pre tabindex="0"><code id="schema-code">@Schema(<span class="light-string">"users"</span>)
 <span class="light-key">struct</span> User {
     @ID <span class="light-key">var</span> id: UUID
@@ -246,6 +187,7 @@
     @ID <span class="light-key">var</span> id: UUID
     @Column <span class="light-key">var</span> title: String
     @Column <span class="light-key">var</span> views: Int
+    @Column <span class="light-key">var</span> published: Bool = <span class="light-key">false</span>
     @ForeignKey <span class="light-key">var</span> userId: UUID
     @BelongsTo <span class="light-key">var</span> user: User?
     @Timestamp <span class="light-key">var</span> createdAt: Date
@@ -254,169 +196,202 @@
             </section>
             <section id="query-panel" class="tour-panel">
               <div class="tour-explanation">
-                <h3>Queries are values.</h3>
-                <p>
-                  Build a query once, then page it, sum it, or preload its
-                  relationships. Preloading the posts costs one extra query,
-                  not one per row.
-                </p>
-                <span class="source-label">Queries.swift</span>
+                <h3>Queries are values</h3>
+                <p>Every <code>where</code>, <code>join</code> and <code>orderBy</code> returns a new query. Build one, then page it and sum it without repeating the filter.</p>
+                <span class="source-label">Posts.swift · excerpt</span>
               </div>
               <div class="tour-code">
-                <button
-                  class="copy-button light-copy"
-                  data-copy="query-code"
-                  hidden
-                  aria-label="Copy query example"
-                >
-                  Copy
-                </button>
-                <pre tabindex="0"><code id="query-code"><span class="light-key">let</span> db = <span class="light-key">try</span> Spectro(username: <span class="light-string">"postgres"</span>, password: <span class="light-string">"postgres"</span>, database: <span class="light-string">"app"</span>)
-<span class="light-key">let</span> repo = db.repository()
-
-<span class="light-key">let</span> popular = repo.query(Post.<span class="light-key">self</span>)
-    .where { $0.views &gt;= 1_000 &amp;&amp; $0.title.iContains(<span class="light-string">"swift"</span>) }
+                <button class="copy-button light-copy" data-copy="query-code" hidden aria-label="Copy Query code">Copy</button>
+                <pre tabindex="0"><code id="query-code"><span class="light-key">let</span> popular = repo.query(Post.<span class="light-key">self</span>)
+    .where { $0.views &gt;= <span class="light-string">1_000</span> &amp;&amp; $0.title.iContains(<span class="light-string">"swift"</span>) }
 
 <span class="light-key">let</span> page = <span class="light-key">try await</span> popular
     .orderBy({ $0.createdAt }, .desc)
-    .page(size: 20, page: 1)
-<span class="light-key">let</span> totalViews = <span class="light-key">try await</span> popular.sum { $0.views }
+    .page(size: <span class="light-string">20</span>, page: <span class="light-string">1</span>)
 
-<span class="light-key">let</span> writers = <span class="light-key">try await</span> repo.query(User.<span class="light-key">self</span>)
+<span class="light-key">let</span> totalViews = <span class="light-key">try await</span> popular.sum { $0.views }</code></pre>
+              </div>
+            </section>
+            <section id="preload-panel" class="tour-panel">
+              <div class="tour-explanation">
+                <h3>Preloading without N+1</h3>
+                <p>One extra query per relationship, not one per row. Customize what each level loads, and it is still one query.</p>
+                <span class="source-label">Writers.swift · excerpt</span>
+              </div>
+              <div class="tour-code">
+                <button class="copy-button light-copy" data-copy="preload-code" hidden aria-label="Copy Preload code">Copy</button>
+                <pre tabindex="0"><code id="preload-code"><span class="light-key">let</span> writers = <span class="light-key">try await</span> repo.query(User.<span class="light-key">self</span>)
     .orderBy({ $0.name }, .asc)
-    .preload(\.$posts)
-    .limit(10)
-    .all()</code></pre>
+    .preload(\.$posts) { posts <span class="light-key">in</span>
+        posts.where { $0.published == <span class="light-key">true</span> }
+            .orderBy({ $0.createdAt }, .desc)
+    }
+    .limit(<span class="light-string">10</span>)
+    .all()
+<span class="light-comment">// 2 queries: users, then their published posts.</span></code></pre>
+              </div>
+            </section>
+            <section id="changeset-panel" class="tour-panel">
+              <div class="tour-explanation">
+                <h3>Changesets check the door</h3>
+                <p>Cast keeps only the permitted fields, so <code>admin</code> is dropped. Key paths fail to compile when a property is renamed, and PostgreSQL’s unique index becomes a field error.</p>
+                <span class="source-label">Signup.swift · excerpt</span>
+              </div>
+              <div class="tour-code">
+                <button class="copy-button light-copy" data-copy="changeset-code" hidden aria-label="Copy Changeset code">Copy</button>
+                <pre tabindex="0"><code id="changeset-code"><span class="light-key">let</span> params: [String: <span class="light-key">any</span> Sendable] = [
+    <span class="light-string">"name"</span>: <span class="light-string">"Ada"</span>, <span class="light-string">"email"</span>: <span class="light-string">"ada@acme.io"</span>, <span class="light-string">"admin"</span>: <span class="light-key">true</span>,
+]
+<span class="light-key">let</span> signup = Changeset&lt;User&gt;.cast(<span class="light-key">nil</span>, params: params, permitting: \.name, \.email)
+    .validateRequired(\.name, \.email)
+    .validateLength(\.name, min: <span class="light-string">2</span>)
+    .uniqueConstraint(\.email, name: <span class="light-string">"users_email_key"</span>)
+
+<span class="light-key">let</span> ada = <span class="light-key">try await</span> repo.insert(signup)</code></pre>
               </div>
             </section>
             <section id="transaction-panel" class="tour-panel">
               <div class="tour-explanation">
-                <h3>All or nothing.</h3>
-                <p>
-                  The changeset keeps only permitted fields, so "admin" is
-                  dropped. When the blank rename fails, the transaction rolls
-                  back and Ada is never committed.
-                </p>
-                <span class="source-label">Signup.swift</span>
+                <h3>All or nothing</h3>
+                <p>The closure gets a repository with full CRUD and queries. If any step throws, PostgreSQL rolls everything back and Ada is never committed.</p>
+                <span class="source-label">Publish.swift · excerpt</span>
               </div>
               <div class="tour-code">
-                <button
-                  class="copy-button light-copy"
-                  data-copy="transaction-code"
-                  hidden
-                  aria-label="Copy transaction example"
-                >
-                  Copy
-                </button>
-                <pre tabindex="0"><code id="transaction-code"><span class="light-key">let</span> signup = Changeset&lt;User&gt;.cast(<span class="light-key">nil</span>,
-    params: [<span class="light-string">"name"</span>: <span class="light-string">"Ada"</span>, <span class="light-string">"email"</span>: <span class="light-string">"ada@acme.io"</span>, <span class="light-string">"admin"</span>: <span class="light-key">true</span>],
-    permitted: [<span class="light-string">"name"</span>, <span class="light-string">"email"</span>])
-    .validateRequired([<span class="light-string">"name"</span>, <span class="light-string">"email"</span>])
-    .validateFormat(<span class="light-string">"email"</span>, pattern: <span class="light-string">#"^.+@.+\..+$"#</span>)
-
-<span class="light-key">try await</span> db.transaction { tx <span class="light-key">in</span>
+                <button class="copy-button light-copy" data-copy="transaction-code" hidden aria-label="Copy Transaction code">Copy</button>
+                <pre tabindex="0"><code id="transaction-code"><span class="light-key">let</span> (ada, post) = <span class="light-key">try await</span> spectro.transaction { tx <span class="light-key">in</span>
     <span class="light-key">let</span> ada = <span class="light-key">try await</span> tx.insert(signup)
-    <span class="light-key">let</span> rename = Changeset.cast(ada, params: [<span class="light-string">"name"</span>: <span class="light-string">""</span>], permitted: [<span class="light-string">"name"</span>])
-        .validateRequired([<span class="light-string">"name"</span>])
-    _ = <span class="light-key">try await</span> tx.update(rename)
+    <span class="light-key">let</span> post = <span class="light-key">try await</span> tx.insert(
+        Post(title: <span class="light-string">"Notes on the Engine"</span>, views: <span class="light-string">0</span>, published: <span class="light-key">true</span>, userId: ada.id)
+    )
+    <span class="light-key">return</span> (ada, post)
+}</code></pre>
+              </div>
+            </section>
+            <section id="migration-panel" class="tour-panel">
+              <div class="tour-explanation">
+                <h3>Migrations, in Swift</h3>
+                <p>Declare each change once; Spectro derives its rollback. Run it with <code>spectro migrate</code> or from your own executable.</p>
+                <span class="source-label">CreateUsers.swift</span>
+              </div>
+              <div class="tour-code">
+                <button class="copy-button light-copy" data-copy="migration-code" hidden aria-label="Copy Migration code">Copy</button>
+                <pre tabindex="0"><code id="migration-code"><span class="light-key">import</span> SpectroMigrations
+
+<span class="light-key">struct</span> CreateUsers: Migration {
+    <span class="light-key">static let</span> id = <span class="light-string">"1791129600_create_users"</span>
+
+    <span class="light-key">var</span> change: MigrationPlan {
+        CreateTable(<span class="light-string">"users"</span>) { table <span class="light-key">in</span>
+            table.column(<span class="light-string">"id"</span>, .uuid).primaryKey().default(.sql(<span class="light-string">"gen_random_uuid()"</span>))
+            table.column(<span class="light-string">"name"</span>, .text).notNull()
+            table.column(<span class="light-string">"email"</span>, .text).notNull()
+            table.timestamps()
+        }
+        CreateIndex(<span class="light-string">"users_email_key"</span>, on: <span class="light-string">"users"</span>, columns: [<span class="light-string">"email"</span>]).unique()
+    }
 }</code></pre>
               </div>
             </section>
           </div>
         </div>
       </section>
-      <section
-        id="install"
-        class="wrap section-space"
-        aria-labelledby="install-title"
-      >
-        <div class="section-heading">
-          <p class="eyebrow">INSTALL</p>
-          <h2 id="install-title">
-            Add it to<br />your package<span class="accent">.</span>
-          </h2>
-        </div>
-        <div class="workflow-grid">
-          <div class="workflow-copy">
-            <h3>Two lines in Package.swift.</h3>
-            <p>
-              Add the package, depend on SpectroKit, then import Spectro in your
-              code. The spectro command runs migrations; install it with Mint.
-            </p>
-            <p>Swift 6.0+ · macOS 13+ or Linux · PostgreSQL</p>
-            <a class="text-link" href="https://github.com/roost-framework/Spectro#readme"
-              >Read the guide <span aria-hidden="true">↗</span></a
-            >
-          </div>
-          <div class="install-windows">
-            <div class="code-window terminal-window">
-              <div class="window-bar">
-                <span
-                  ><span class="file-dot" aria-hidden="true"></span>
-                  Package.swift</span
-                ><button
-                  class="copy-button"
-                  data-copy="install-code"
-                  hidden
-                  aria-label="Copy package dependency"
-                >
-                  Copy <span aria-hidden="true">↗</span>
-                </button>
-              </div>
-              <pre
-                tabindex="0"
-                aria-label="Spectro package dependency"
-              ><code id="install-code">.<span class="syn-call">package</span>(url: <span class="syn-string">"https://github.com/roost-framework/Spectro.git"</span>, from: <span class="syn-string">"2.1.0"</span>)
 
-<span class="syn-comment">// in your target's dependencies</span>
-.<span class="syn-call">product</span>(name: <span class="syn-string">"SpectroKit"</span>, package: <span class="syn-string">"Spectro"</span>)</code></pre>
-            </div>
-            <div class="code-window terminal-window">
-              <div class="window-bar">
-                <span
-                  ><span class="file-dot" aria-hidden="true"></span>
-                  Terminal</span
-                ><button
-                  class="copy-button"
-                  data-copy="cli-code"
-                  hidden
-                  aria-label="Copy Mint install command"
-                >
-                  Copy <span aria-hidden="true">↗</span>
-                </button>
-              </div>
-              <pre
-                tabindex="0"
-                aria-label="Install the spectro command"
-              ><code id="cli-code">mint install roost-framework/Spectro@2.1.0</code></pre>
-            </div>
-          </div>
+      <section id="features" class="wrap section-space" aria-labelledby="features-title">
+        <p class="eyebrow">03 / FEATURES</p>
+        <h2 id="features-title">From schema to savepoint<span class="orange">.</span></h2>
+        <div class="features">
+          <a href="https://github.com/roost-framework/Spectro#schema-definition">
+            <h3>Schemas <span aria-hidden="true">↗</span></h3>
+            <p>Map structs with <code>@Schema</code>, generic primary keys and renamed columns.</p>
+          </a>
+          <a href="https://github.com/roost-framework/Spectro#query-builder">
+            <h3>Query builder <span aria-hidden="true">↗</span></h3>
+            <p>Joins, subqueries, unions, recursive queries and SQL fragments with bound values.</p>
+          </a>
+          <a href="https://github.com/roost-framework/Spectro#relationships">
+            <h3>Relationships <span aria-hidden="true">↗</span></h3>
+            <p>Preload HasMany, HasOne, BelongsTo and ManyToMany, nested and customized.</p>
+          </a>
+          <a href="https://github.com/roost-framework/Spectro#changesets">
+            <h3>Changesets <span aria-hidden="true">↗</span></h3>
+            <p>Cast, validate and map database constraints to field errors.</p>
+          </a>
+          <a href="https://github.com/roost-framework/Spectro#transactions">
+            <h3>Transactions <span aria-hidden="true">↗</span></h3>
+            <p>Choose the isolation level, nest savepoints and roll back on error.</p>
+          </a>
+          <a href="https://github.com/roost-framework/Spectro#aggregates-and-group-by">
+            <h3>Aggregates <span aria-hidden="true">↗</span></h3>
+            <p>Sum, count and average, grouped with HAVING and window functions.</p>
+          </a>
+          <a href="https://github.com/roost-framework/Spectro#upsert">
+            <h3>Upserts and bulk writes <span aria-hidden="true">↗</span></h3>
+            <p>Insert many rows in batches and resolve conflicts with ON CONFLICT.</p>
+          </a>
+          <a href="https://github.com/roost-framework/Spectro#row-locks">
+            <h3>Row locks <span aria-hidden="true">↗</span></h3>
+            <p>Lock rows FOR UPDATE and skip locked ones to build work queues.</p>
+          </a>
+          <a href="https://github.com/roost-framework/Spectro#embedded-schemas">
+            <h3>Embedded schemas <span aria-hidden="true">↗</span></h3>
+            <p>Store nested values as jsonb and validate them like any changeset.</p>
+          </a>
+          <a href="https://github.com/roost-framework/Spectro/blob/main/docs/MIGRATIONS.md">
+            <h3>Migrations <span aria-hidden="true">↗</span></h3>
+            <p>Write migrations in Swift or plain SQL and run them from the CLI.</p>
+          </a>
+          <a href="https://github.com/roost-framework/Spectro#testing">
+            <h3>Test sandbox <span aria-hidden="true">↗</span></h3>
+            <p>Run each test in a transaction that always rolls back.</p>
+          </a>
+          <a href="https://github.com/roost-framework/Spectro#architecture">
+            <h3>Strict concurrency <span aria-hidden="true">↗</span></h3>
+            <p>Sendable types and an actor-based pool built on PostgresNIO.</p>
+          </a>
         </div>
       </section>
-      <section class="closing wrap" aria-label="Explore Spectro on GitHub">
-        <p>Keep your data<br />close to your code<span class="accent">.</span></p>
-        <a class="button" href="https://github.com/roost-framework/Spectro"
-          >Explore Spectro on GitHub <span aria-hidden="true">↗</span></a
+
+      <section class="stack-strip wrap" aria-label="The Roost ecosystem">
+        <p class="stack-intro">
+          <strong>The Roost ecosystem</strong>
+        </p>
+        <a href="https://roost-framework.github.io/swift-roost/"
+          ><span class="stack-name"
+            ><img src="assets/falcon.png" width="24" height="24" alt="" />Roost <span aria-hidden="true">↗</span></span
+          ><span class="stack-detail">Full-stack web framework</span></a
         >
+        <a href="https://roost-framework.github.io/Nexus/"
+          ><span class="stack-name"
+            ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h13v6M5 6v12h13M5 6l13 12 M2 3h6v6H2z M15 15h6v6h-6z"/></svg>Nexus <span aria-hidden="true">↗</span></span
+          ><span class="stack-detail">HTTP &amp; routing</span></a
+        >
+        <a href="https://roost-framework.github.io/ESW/"
+          ><span class="stack-name"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6l-6 6 6 6M17 6l6 6-6 6M14 3l-4 18"/></svg>ESW <span aria-hidden="true">↗</span></span
+          ><span class="stack-detail">HTML, compiled to Swift</span></a
+        >
+      </section>
+
+      <section class="wrap start-building section-space" aria-labelledby="start-title">
+        <h2 id="start-title">Keep your data close to your code<span class="orange">.</span></h2>
+        <div class="hero-actions">
+          <a class="button" href="https://roost-framework.github.io/Spectro/docs/">Read the docs <span aria-hidden="true">↗</span></a>
+          <a class="button secondary" href="https://github.com/roost-framework/Spectro">View on GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+        <p><a href="#quickstart">Install Spectro</a> · <a href="https://github.com/roost-framework/Spectro/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/roost-framework/Spectro/blob/main/docs/UPGRADING-4.0.md">Upgrading to 4.0</a> · <a href="https://github.com/roost-framework/Spectro/issues">Contribute</a></p>
       </section>
     </main>
     <footer class="site-footer wrap">
       <a class="brand" href="./" aria-label="Spectro home"
-        ><span>spectro<span class="accent">.</span></span></a
+        ><span>spectro<span class="orange">.</span></span></a
       >
-      <p>Typed queries. Written in Swift.</p>
+      <p>Swift 6.1+ · macOS 13+ · Linux · PostgreSQL</p>
       <div>
         <a href="https://roost-framework.github.io/Spectro/docs/">Docs</a
         ><a href="https://github.com/roost-framework/Spectro">GitHub ↗</a
         ><a href="https://roost-framework.github.io/swift-roost/">Roost ↗</a
-        ><a href="#install">Install</a><a href="#main">Back to top ↑</a>
+        ><a href="#main">Back to top ↑</a>
       </div>
     </footer>
-    <p
-      id="site-announcement"
-      class="sr-only"
-      role="status"
-      aria-live="polite"
-    ></p>
+    <p id="site-announcement" class="sr-only" role="status" aria-live="polite"></p>
   </body>
 </html>

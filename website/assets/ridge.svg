@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1600 660" preserveAspectRatio="none">
+  <style>:root { color-scheme: light dark; }</style>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="light-dark(#ffffff, #0c0d10)"/>
+      <stop offset=".25" stop-color="light-dark(#f5f8ff, #14131a)"/>
+      <stop offset=".46" stop-color="light-dark(#ffeadc, #46252b)"/>
+      <stop offset=".6" stop-color="light-dark(#ffc49c, #cb4e2e)"/>
+      <stop offset=".76" stop-color="light-dark(#ffe4ad, #ff9b52)"/>
+      <stop offset="1" stop-color="light-dark(#ffffff, #0c0d10)"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#ffdc8d"/>
+      <stop offset=".48" stop-color="light-dark(#ffb85d, #ff7026)" stop-opacity=".85"/>
+      <stop offset="1" stop-color="light-dark(#ffd993, #ff6329)" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="dusk" x2="0" y2="1">
+      <stop stop-color="light-dark(#ffffff, #0c0d10)" stop-opacity="0"/>
+      <stop offset=".98" stop-color="light-dark(#ffffff, #0c0d10)"/>
+    </linearGradient>
+    <g id="stars" fill="#ffe1ce">
+      <circle cx="27" cy="142" r="1"/><circle cx="60" cy="68" r=".7"/>
+      <circle cx="120" cy="214" r="1"/><circle cx="174" cy="97" r="1.2"/>
+      <circle cx="205" cy="160" r=".6"/><circle cx="154" cy="112" r=".7"/>
+      <circle cx="279" cy="60" r=".8"/><circle cx="294" cy="202" r="1.1"/>
+      <circle cx="348" cy="111" r=".8"/><circle cx="394" cy="192" r=".7"/>
+      <circle cx="390" cy="76" r=".9"/><circle cx="221" cy="236" r=".8"/>
+    </g>
+    <path id="pine" d="M0 0l-4 17 2-1-5 12 3-1-7 14 5-2-8 16 6-2-8 15 14-4v9h4v-9l14 4-8-15 6 2-8-16 5 2-7-14 3 1-5-12 2 1z"/>
+    <g id="grove">
+      <use xlink:href="#pine" transform="translate(0 26) scale(.5)"/>
+      <use xlink:href="#pine" transform="translate(12 8) scale(.86)"/>
+      <use xlink:href="#pine" transform="translate(25 17) scale(.8)"/>
+      <use xlink:href="#pine" transform="translate(40 2)"/>
+      <use xlink:href="#pine" transform="translate(52 27) scale(.62)"/>
+      <use xlink:href="#pine" transform="translate(65 12) scale(.88)"/>
+      <path d="M-5 54H75V120H-5Z"/>
+    </g>
+    <g id="forest">
+      <use xlink:href="#grove"/>
+      <use xlink:href="#grove" transform="translate(77 16) scale(.8)"/>
+      <use xlink:href="#grove" transform="translate(140 25) scale(.69)"/>
+      <use xlink:href="#grove" transform="translate(195 36) scale(.6)"/>
+      <use xlink:href="#grove" transform="translate(241 40) scale(.55)"/>
+    </g>
+  </defs>
+  <rect width="1600" height="660" fill="url(#sky)"/>
+  <ellipse cx="800" cy="472" rx="840" ry="237" fill="url(#glow)"/>
+  <g opacity=".63">
+    <use xlink:href="#stars"/>
+    <use xlink:href="#stars" transform="translate(1600 42) scale(-1 .86)"/>
+    <use xlink:href="#stars" transform="translate(510 5) scale(1.46 .43)" opacity=".55"/>
+  </g>
+  <g fill="#ffb57d" opacity=".27">
+    <path d="M0 315l139-5 70 3 267-2-214 6zM1066 342l205-7 54 3 275-7v5z"/>
+    <path d="M72 343l169-4 104 3 85-1-196 6zM1177 302l115-5 308-3-186 6z"/>
+  </g>
+  <path fill="light-dark(#ffc292, #9e4337)" d="M0 302l97 25 43-3 72 24 31-4 77 25 29-9 111 33 340 30 380-39 97-40 27 4 89-29 65 15 142-39V660H0Z"/>
+  <path fill="light-dark(#f3936d, #662f32)" d="M0 277l76 33 23-5 43 23 43 8 77 38 41-6 101 27 344 62 412-45 89-20 66-30 20 2 70-35 33 5 72-32 19 2 71-32V660H0Z"/>
+  <path fill="light-dark(#df7759, #40222b)" d="M0 324l33-6 88 34 62 36 21-2 68 18 98 50 412 39 471-69 70-28 31-1 67-35 27 7 38-23 45-11 69-37V660H0Z"/>
+  <path fill="light-dark(#ad6770, #231c25)" d="M0 340l67 28 47 35 46 7 96 50 104 21 408 52 473-64 123-42 62-10 85-39 40-6 49-20V660H0Z"/>
+  <g fill="light-dark(#6b6278, #16151d)">
+    <use xlink:href="#forest" transform="translate(0 350) skewY(16)"/>
+    <use xlink:href="#forest" transform="translate(1600 334) scale(-1 1) skewY(18)"/>
+    <path d="M0 424l350 97 891 28 359-137V660H0Z"/>
+  </g>
+  <g fill="light-dark(#373f56, #0c0d10)">
+    <use xlink:href="#forest" transform="translate(-60 372) scale(1.68) skewY(13)"/>
+    <use xlink:href="#forest" transform="translate(1600 381) scale(-1.55 1.55) skewY(12)"/>
+    <path d="M0 503l381 108 860-9 359-111V660H0Z"/>
+  </g>
+  <rect y="380" width="1600" height="280" fill="url(#dusk)"/>
+</svg>

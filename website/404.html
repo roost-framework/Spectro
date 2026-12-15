@@ -4,15 +4,20 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#0c0d10" />
+    <script src="/Spectro/assets/theme.js"></script>
     <title>Page not found — Spectro.</title>
     <style>
+      :root { color-scheme: light dark; }
+      :root[data-theme="dark"] { color-scheme: dark; }
+      :root[data-theme="light"] { color-scheme: light; }
       body {
         margin: 0;
         min-height: 100vh;
         display: grid;
         place-items: center;
-        background: #f0f4fa;
-        color: #21314a;
+        background: light-dark(white, #0c0d10);
+        color: light-dark(#18191d, #f5f5f6);
         font-family: system-ui, sans-serif;
       }
       main {
@@ -25,20 +30,20 @@
         line-height: 1.1;
       }
       span {
-        color: #6d4ed8;
+        color: #de5033;
       }
       p {
         line-height: 1.7;
-        color: #596980;
+        color: light-dark(#515663, #adb0ba);
       }
       a {
         display: inline-block;
         margin-top: 18px;
-        color: #2855b6;
+        color: light-dark(#b43b10, #ff743d);
         text-underline-offset: 5px;
       }
       a:focus-visible {
-        outline: 3px solid #2855b6;
+        outline: 3px solid light-dark(#b43b10, #ff743d);
         outline-offset: 5px;
       }
     </style>
@@ -48,8 +53,7 @@
       <p>SPECTRO. / 404</p>
       <h1>No rows<br />found<span>.</span></h1>
       <p>
-        That address doesn’t lead to a page. Everything about Spectro is on
-        the home page.
+        That address doesn’t match a page. Head back to the quickstart or take the tour.
       </p>
       <a href="/Spectro/">Back to Spectro →</a>
     </main>
